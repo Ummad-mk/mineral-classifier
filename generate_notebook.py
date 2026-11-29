@@ -59,9 +59,10 @@ import os
 import sys
 
 if "google.colab" in sys.modules:
-    if not os.path.exists("mineral-classifier"):
-        !git clone https://github.com/Ummad-mk/mineral-classifier.git
-    %cd mineral-classifier
+    if os.path.basename(os.getcwd()) != "mineral-classifier":
+        if not os.path.exists("mineral-classifier"):
+            !git clone https://github.com/Ummad-mk/mineral-classifier.git
+        %cd mineral-classifier
     !pip install -q datasets xgboost joblib tqdm
 
 print("Working directory:", os.getcwd())
@@ -91,7 +92,7 @@ from sklearn.metrics import (
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.svm import SVC
+from sklearn.svm import SVC, LinearSVC
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier
@@ -244,13 +245,13 @@ c12_code = """# 7. Train & Evaluate All 6 ML Models
 xgb_device = "cuda" if torch.cuda.is_available() else "cpu"
 
 classifiers = {
-    "Logistic Regression": LogisticRegression(C=1.0, max_iter=500, n_jobs=-1, random_state=42),
-    "Random Forest": RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=42),
-    "Support Vector Machine (SVC)": CalibratedClassifierCV(SVC(kernel="rbf", C=5.0, random_state=42), cv=3),
+    "Logistic Regression": LogisticRegression(C=1.0, max_iter=300, n_jobs=-1, random_state=42),
+    "Random Forest": RandomForestClassifier(n_estimators=150, n_jobs=-1, random_state=42),
+    "Support Vector Machine (LinearSVC)": CalibratedClassifierCV(LinearSVC(C=1.0, max_iter=2000, random_state=42), cv=3),
     "Gaussian Naive Bayes": GaussianNB(),
     "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=5, weights="distance", n_jobs=-1),
     "XGBoost": XGBClassifier(
-        n_estimators=150, max_depth=6, learning_rate=0.1,
+        n_estimators=80, max_depth=4, learning_rate=0.15,
         tree_method="hist", device=xgb_device, eval_metric="mlogloss", random_state=42
     ),
 }

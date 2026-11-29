@@ -19,7 +19,7 @@
 The goal of this semester project is to design, implement, evaluate, and deploy an end-to-end Machine Learning system for unstructured image data:
 1. **Problem Selection:** Automated visual classification of geological mineral specimens into distinct mineral species (e.g., Quartz, Pyrite, Malachite, Azurite, Amethyst, Gold, Galena, Hematite, Fluorite, Calcite, etc.).
 2. **Dataset:** Hugging Face benchmark [`Nech-C/mineralimage5K-98`](https://huggingface.co/datasets/Nech-C/mineralimage5K-98) containing 98 raw mineral classes.
-3. **Feature Extraction:** Custom 63-dimensional computer vision feature extraction pipeline capturing color moments (RGB, HSV), color distribution histograms (Hue, Saturation, Value), texture/cleavage roughness (Sobel, Laplacian), and spatial quadrant distributions—analogous to the TF-IDF vectorizer used in the reference Emotion Prediction text system.
+3. **Feature Extraction:** Custom **103-dimensional** computer vision feature extraction pipeline (RGB/HSV moments, center-crop stats, chromatic/metallic-luster ratios, HSV histograms, Sobel/Laplacian texture, and spatial quadrant distributions)—plus **2,151-D** hybrid ResNet50 + 103-D embeddings in the full 98-class Colab notebook.
 4. **Model Comparison:** Systematic training and benchmarking of **6 Machine Learning Algorithms**:
    - Logistic Regression
    - Random Forest Classifier
@@ -37,7 +37,7 @@ MINERAL CLASSIFIER/
 ├── Mineral_Classification_System.ipynb   # Complete, submission-ready Jupyter Notebook
 ├── app.py                                # Streamlit Web Application
 ├── train_and_evaluate.py                 # Full CLI training and evaluation pipeline
-├── feature_extractor.py                  # Domain-specific image feature extraction (63 features)
+├── feature_extractor.py                  # Domain-specific image feature extraction (103 features)
 ├── mineral_knowledge.py                  # Geological domain properties (formula, hardness, luster)
 ├── requirements.txt                      # Project dependencies
 ├── README.md                             # Documentation & deployment guide
@@ -181,7 +181,7 @@ Follow these steps to deploy to **Streamlit Community Cloud** (100% free):
 - [x] **Task 1 Studied:** Emotion Prediction reference understood (unstructured data -> feature extraction -> 6 ML algorithms).
 - [x] **Task 2.1 Problem Selected:** Mineral Specimen Image Classification (Unstructured Image Data).
 - [x] **Task 2.2 Dataset:** `Nech-C/mineralimage5K-98` integrated via Hugging Face.
-- [x] **Task 2.3 Feature Extraction:** 63-dimensional multi-domain visual feature extractor (color moments, histograms, gradient texture).
+- [x] **Task 2.3 Feature Extraction:** 103-dimensional multi-domain visual feature extractor (plus 2,151-D ResNet50 + 103-D hybrid in Colab).
 - [x] **Task 2.4 Evaluated 6 ML Algorithms:** Logistic Regression, Random Forest, SVC, Naive Bayes, KNN, XGBoost compared with Precision, Recall, F1, and Confusion Matrices.
 - [x] **Task 2.5 Cloud Web Application:** Full Streamlit interactive application (`app.py`) ready for cloud deployment.
 - [x] **Submission File:** `Mineral_Classification_System.ipynb` with deployment link header at the top.

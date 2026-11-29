@@ -86,6 +86,7 @@ import torchvision.models as models
 import torchvision.transforms as transforms
 
 from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score,
     f1_score, classification_report, confusion_matrix
@@ -225,12 +226,16 @@ print(f"X_test shape:  {X_test.shape}, y_test shape:  {y_test.shape}")
 """
 cells.append(nbf.v4.new_code_cell(c9_code))
 
-# Cell 10: Standardization
-c10_code = """# 6. Feature Standardization
+# Cell 10: Standardization & PCA
+c10_code = """# 6. Feature Standardization & PCA Dimensionality Reduction
 scaler = StandardScaler()
 X_train_scaled = scaler.fit_transform(X_train)
 X_test_scaled = scaler.transform(X_test)
-print("StandardScaler fitted on full training split.")
+
+pca = PCA(n_components=128, random_state=42)
+X_train_pca = pca.fit_transform(X_train_scaled)
+X_test_pca = pca.transform(X_test_scaled)
+print(f"Standardized & reduced to {X_train_pca.shape[1]} PCA components (explained variance: {pca.explained_variance_ratio_.sum():.2%}).")
 """
 cells.append(nbf.v4.new_code_cell(c10_code))
 
@@ -247,11 +252,11 @@ xgb_device = "cuda" if torch.cuda.is_available() else "cpu"
 classifiers = {
     "Logistic Regression": LogisticRegression(C=1.0, max_iter=300, n_jobs=-1, random_state=42),
     "Random Forest": RandomForestClassifier(n_estimators=150, n_jobs=-1, random_state=42),
-    "Support Vector Machine (LinearSVC)": CalibratedClassifierCV(LinearSVC(C=1.0, max_iter=2000, random_state=42), cv=3),
+    "Support Vector Machine (LinearSVC)": CalibratedClassifierCV(LinearSVC(C=1.0, max_iter=500, dual=False, random_state=42), cv=3),
     "Gaussian Naive Bayes": GaussianNB(),
     "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=5, weights="distance", n_jobs=-1),
     "XGBoost": XGBClassifier(
-        n_estimators=80, max_depth=4, learning_rate=0.15,
+        n_estimators=50, max_depth=4, learning_rate=0.15,
         tree_method="hist", device=xgb_device, eval_metric="mlogloss", random_state=42
     ),
 }
@@ -262,10 +267,10 @@ trained_models = {}
 for name, clf in classifiers.items():
     print(f"Training {name}...")
     t0 = time.time()
-    clf.fit(X_train_scaled, y_train)
+    clf.fit(X_train_pca, y_train)
     train_time = time.time() - t0
 
-    y_pred = clf.predict(X_test_scaled)
+    y_pred = clf.predict(X_test_pca)
 
     acc = accuracy_score(y_test, y_pred)
     prec_m = precision_score(y_test, y_pred, average="macro", zero_division=0)
@@ -318,7 +323,7 @@ cells.append(nbf.v4.new_code_cell(c14_code))
 c15_code = """# 9. Top-20 Classes Confusion Matrix & Full Classification Report
 best_model_name = df_metrics.iloc[0]["Model"]
 best_clf = trained_models[best_model_name]
-best_preds = best_clf.predict(X_test_scaled)
+best_preds = best_clf.predict(X_test_pca)
 
 # Plot confusion matrix for top 20 most frequent test classes for readability
 top20_ids = pd.Series(y_test).value_counts().head(20).index.tolist()
@@ -345,6 +350,7 @@ c16_code = """# 10. Save Full-Dataset Trained Models
 os.makedirs("colab_models", exist_ok=True)
 joblib.dump(best_clf, "colab_models/best_full_98class_model.pkl")
 joblib.dump(scaler, "colab_models/full_scaler.pkl")
+joblib.dump(pca, "colab_models/full_pca.pkl")
 
 with open("colab_models/full_model_comparison.json", "w") as f:
     json.dump(comparison_records, f, indent=4)

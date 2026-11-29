@@ -1,63 +1,75 @@
 """
-Script to generate the complete, self-contained Jupyter Notebook
-'Mineral_Classification_System.ipynb' for Assignment 4 submission.
+Script to generate the complete, self-contained Google Colab Jupyter Notebook
+'Mineral_Classification_System.ipynb' running on the FULL Nech-C/mineralimage5K-98 dataset.
 """
 
 import nbformat as nbf
 
 nb = nbf.v4.new_notebook()
-
 cells = []
 
-# Cell 0: Header & Cloud Deployment Link
+# Cell 0: Header, Student Info & Live Cloud Deployment Link
 c0_text = """# Assignment 4 (Semester Project): End-to-End Machine Learning Systems Development using Unstructured Data
 
 ### **Course:** Machine Learning Fundamentals (AIC354)
 ### **Instructor:** Dr. Rao Muhammad Adeel Nawab
 ### **Institution:** COMSATS University Islamabad, Lahore Campus
-### **Program:** BS Computer Science | Fall 2026
-### **Project Title:** Geological Mineral Specimen Classification System from Unstructured Image Data
+### **Program:** BS Software Engineering | Fall 2026
+### **Project Title:** Geological Mineral Specimen Classification System from Unstructured Image Data (Full 98-Class Dataset)
 
 ---
 ## 🌐 **LIVE CLOUD DEPLOYMENT LINK & REPOSITORY**
-> **Deployment Web Application URL:** [https://ummad-mk-mineral-classifier.streamlit.app/](https://ummad-mk-mineral-classifier.streamlit.app/)
+> **Deployment Web Application URL:** [https://ummad-mk-mineral-classifier.streamlit.app/](https://ummad-mk-mineral-classifier.streamlit.app/)  
 > **GitHub Repository:** [https://github.com/Ummad-mk/mineral-classifier](https://github.com/Ummad-mk/mineral-classifier)
-> *(Confirm/update the live Streamlit Community Cloud URL above once deployed from `Ummad-mk/mineral-classifier`)*
 
 ---
 
 ### **Student Information:**
-- **Student Name:** [Enter Your Name Here]
-- **Registration Number / Roll No:** [Enter Your Roll No Here]
+- **Student Name:** Muhammad Ummad Malik
+- **Registration Number / Roll No:** FA24-BSE-094
 - **Submission Date:** November 29, 2026
 """
 cells.append(nbf.v4.new_markdown_cell(c0_text))
 
-# Cell 1: Overview & Learning Outcomes
+# Cell 1: Overview
 c1_text = """## 1. Project Overview & Learning Outcomes
 
 ### **Aim of Assignment 4:**
-Learn how to develop an end-to-end Machine Learning system from unstructured data (image modality).
+Develop an end-to-end Machine Learning system from unstructured image data using the **full `Nech-C/mineralimage5K-98` dataset** (18,326 real mineral specimen images across 98 mineral species).
 
-### **Learning Outcomes:**
-1. **Unstructured Data Acquisition:** Download and process raw image data from the open-source Hugging Face benchmark `Nech-C/mineralimage5K-98`.
-2. **Domain-Specific Feature Extraction:** Implement custom computer vision feature extractors capturing color moments (RGB, HSV), color distributions (Hue, Saturation, Value histograms), morphological texture/roughness, and spatial quadrant distributions.
-3. **Machine Learning Model Comparison:** Train, evaluate, and benchmark **6 distinct machine learning algorithms**:
+### **Pipeline Summary:**
+1. **Full Dataset Acquisition:** Load `Nech-C/mineralimage5K-98` (`12,828` training, `2,749` validation, `2,749` test images across `98` classes).
+2. **Hybrid Visual Feature Extraction:**
+   - **Pre-trained ResNet50 Deep Embeddings (2,048-D)** accelerated on Google Colab T4 GPU.
+   - **Domain-Specific Optical & Luster Features (103-D)** capturing RGB/HSV moments, center-crop stats, chromatic/metallic-luster ratios, HSV histograms, and Sobel/Laplacian texture.
+3. **6-Algorithm Benchmark Comparison:** Train, evaluate, and compare:
    - Logistic Regression
    - Random Forest Classifier
    - Support Vector Machine (SVC)
    - Gaussian Naive Bayes
    - K-Nearest Neighbors (KNN)
    - XGBoost Classifier
-4. **Rigorous Evaluation:** Compare algorithms using Stratified Train-Test split across Accuracy, Macro Precision, Macro Recall, Macro F1-score, Weighted F1-score, and Confusion Matrices.
-5. **Cloud Deployment:** Deploy the finalized predictive system to the cloud integrated with an interactive Streamlit web application.
+4. **Cloud Web Deployment:** Interactive Streamlit web app deployed via GitHub (`Ummad-mk/mineral-classifier`).
 """
 cells.append(nbf.v4.new_markdown_cell(c1_text))
 
-# Cell 2: Imports
-c2_code = """# 1. Imports and Setup
+# Cell 2: Google Colab Setup & Dependencies
+c2_code = """# 1. Google Colab Setup & Dependencies
 import os
 import sys
+
+if "google.colab" in sys.modules:
+    if not os.path.exists("mineral-classifier"):
+        !git clone https://github.com/Ummad-mk/mineral-classifier.git
+    %cd mineral-classifier
+    !pip install -q datasets xgboost joblib tqdm
+
+print("Working directory:", os.getcwd())
+"""
+cells.append(nbf.v4.new_code_cell(c2_code))
+
+# Cell 3: Imports
+c3_code = """# 2. Imports & Hardware Check
 import json
 import time
 import numpy as np
@@ -65,230 +77,224 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 from PIL import Image
+from tqdm.auto import tqdm
 import joblib
 
-# Scikit-Learn tools
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, classification_report, confusion_matrix
+import torch
+import torchvision.models as models
+import torchvision.transforms as transforms
+
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score,
+    f1_score, classification_report, confusion_matrix
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.svm import SVC
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier
 from xgboost import XGBClassifier
 
-# Hugging Face Datasets
 from datasets import load_dataset
+from feature_extractor import extract_image_features
 
-# Set plotting styles
 sns.set_theme(style="whitegrid")
-plt.rcParams['figure.figsize'] = (10, 6)
-plt.rcParams['font.size'] = 11
+plt.rcParams["figure.figsize"] = (12, 6)
 
-print("Environment and required libraries successfully loaded!")
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"Using compute device: {device}")
+if torch.cuda.is_available():
+    print(f"GPU: {torch.cuda.get_device_name(0)}")
 """
-cells.append(nbf.v4.new_code_cell(c2_code))
+cells.append(nbf.v4.new_code_cell(c3_code))
 
-# Cell 3: Dataset Acquisition
-c3_text = """## 2. Dataset Acquisition from Hugging Face: `Nech-C/mineralimage5K-98`
+# Cell 4: Dataset Acquisition
+c4_text = """## 2. Full Dataset Acquisition: `Nech-C/mineralimage5K-98`
 
-The dataset utilized for this project is **`Nech-C/mineralimage5K-98`**, an open-access visual mineralogy benchmark derived from MineralImage5k (Nesteruk et al.).
-- **Total Classes:** 98 raw mineral species (e.g. Quartz, Pyrite, Malachite, Azurite, Amethyst, Gold, Galena, Hematite, Fluorite, Calcite, etc.).
-- **Modality:** High-resolution RGB mineral specimen images.
-- **Challenges:** Fine-grained geological variations, complex crystalline cleavage, surface reflections, variable lighting, and luster variations.
+We download and load the **entire dataset** directly from Hugging Face (`train`: `12,828` images, `validation`: `2,749` images, `test`: `2,749` images across **98 mineral species**).
 """
-cells.append(nbf.v4.new_markdown_cell(c3_text))
+cells.append(nbf.v4.new_markdown_cell(c4_text))
 
-# Cell 4: Load dataset code
-c4_code = """# 2. Dataset Acquisition
-print("Connecting to Hugging Face Hub...")
-# Demonstrating dataset loading as specified in the assignment
-try:
-    ds = load_dataset("Nech-C/mineralimage5K-98", split="train", streaming=True)
-    sample_item = next(iter(ds))
-    print("Dataset successfully connected via Hugging Face!")
-    print("Features available:", list(sample_item.keys()))
-    print("Sample label index:", sample_item['name'])
-    print("Sample image dimensions:", sample_item['image'].size)
-except Exception as e:
-    print(f"Hugging Face streaming notice: {e}")
-    print("Proceeding with local high-resolution specimen pipeline.")
+c5_code = """# 3. Load Full Dataset from Hugging Face
+ds = load_dataset("Nech-C/mineralimage5K-98")
+class_names = ds["train"].features["name"].names
+
+print(ds)
+print(f"Total Mineral Classes: {len(class_names)}")
+print(f"Train Split:      {len(ds['train']):,} images")
+print(f"Validation Split: {len(ds['validation']):,} images")
+print(f"Test Split:       {len(ds['test']):,} images")
+print("Sample classes:", class_names[:15])
 """
-cells.append(nbf.v4.new_code_cell(c4_code))
+cells.append(nbf.v4.new_code_cell(c5_code))
 
-# Cell 5: EDA & Sample Visualizations
-c5_text = """## 3. Exploratory Data Analysis (EDA) & Specimen Visualization
+# Cell 6: EDA & Sample Visualizations
+c6_text = """## 3. Exploratory Data Analysis (EDA) & Real Specimen Visualization
 
-In geology, minerals are classified based on physical diagnostic criteria including:
-- **Color & Streak:** Characteristic hues (e.g., Azurite is azure blue, Malachite is green, Pyrite is brass-yellow).
-- **Luster:** How light reflects from the crystal surface (Metallic, Vitreous, Earthy, Adamantine).
-- **Cleavage & Fracture:** Texture patterns along crystal planes.
+Below we inspect the class distribution across the 98 mineral species and visualize real specimen photographs from the training split.
 """
-cells.append(nbf.v4.new_markdown_cell(c5_text))
+cells.append(nbf.v4.new_markdown_cell(c6_text))
 
-# Cell 6: Visualizing sample specimens
-c6_code = """# 3. Specimen Visualizations
-from train_and_evaluate import generate_sample_images_if_needed
-from mineral_knowledge import get_mineral_info
+c7_code = """# 4. Class Distribution & Real Specimen Grid
+train_labels = np.array(ds["train"]["name"])
+counts = pd.Series(train_labels).value_counts().head(20)
+counts.index = [class_names[i] for i in counts.index]
 
-# Ensure samples are available
-generate_sample_images_if_needed("samples")
+plt.figure(figsize=(12, 5))
+sns.barplot(x=counts.index, y=counts.values, palette="viridis")
+plt.title("Top 20 Most Frequent Mineral Classes in Training Split (98 Total Classes)", fontweight="bold")
+plt.xlabel("Mineral Species")
+plt.ylabel("Image Count")
+plt.xticks(rotation=35, ha="right")
+plt.tight_layout()
+plt.show()
 
-sample_files = [f for f in os.listdir("samples") if f.endswith(".jpg")][:8]
+# Display 8 real mineral specimens
 fig, axes = plt.subplots(2, 4, figsize=(14, 7))
-
-for idx, fname in enumerate(sample_files):
+for idx in range(8):
     ax = axes[idx // 4, idx % 4]
-    m_name = fname.replace(".jpg", "")
-    info = get_mineral_info(m_name)
-    
-    img = Image.open(os.path.join("samples", fname))
-    ax.imshow(img)
-    ax.set_title(f"{m_name.capitalize()}\\nHardness: {info['hardness']}\\nLuster: {info['luster']}", fontsize=10, fontweight="bold")
+    item = ds["train"][idx * 100]
+    label = class_names[item["name"]]
+    ax.imshow(item["image"].convert("RGB"))
+    ax.set_title(f"{label.capitalize()}", fontsize=11, fontweight="bold")
     ax.axis("off")
 
-plt.suptitle("Representative Mineral Specimens in the Dataset", fontsize=14, fontweight="bold", y=0.98)
+plt.suptitle("Real Mineral Specimens from Nech-C/mineralimage5K-98", fontsize=14, fontweight="bold", y=0.98)
 plt.tight_layout()
 plt.show()
 """
-cells.append(nbf.v4.new_code_cell(c6_code))
+cells.append(nbf.v4.new_code_cell(c7_code))
 
-# Cell 7: Feature Extraction Explanation
-c7_text = """## 4. Feature Extraction from Unstructured Image Data
+# Cell 8: Hybrid Feature Extraction
+c8_text = """## 4. Hybrid Feature Extraction on the Full Dataset
 
-### **Analogy to Task 1 (TF-IDF in NLP):**
-- In **Task 1 (Emotion Prediction from Text)**, raw sentences cannot be fed directly into classifiers; a **TF-IDF Vectorizer** extracts word frequency statistics to represent unstructured text as fixed numerical vectors.
-- In **Task 2 (Mineral Image Classification)**, raw pixel grids cannot be directly fed into classical ML models due to high dimensionality and spatial variability. We extract a **63-dimensional domain-specific feature vector** for each image:
-  1. **Color Moments (RGB & HSV):** Mean, Standard Deviation, Skewness per channel (capturing hue and color distribution).
-  2. **Color Histograms (HSV):** 16-bin Hue, 8-bin Saturation, 8-bin Value histograms (distinguishing color signatures).
-  3. **Texture & Roughness Gradients:** Sobel gradient magnitude and Laplacian variance (quantifying cleavage roughness and crystal facet reflection).
-  4. **Spatial Quadrant Distributions:** 2x2 grid channel means (capturing spatial orientation).
+To capture both fine-grained crystal morphology and optical/color-luster properties across all 98 classes:
+1. **Pre-trained ResNet50 Backbone (2,048-D):** Extracts deep semantic & structural representations in batches on GPU.
+2. **Optical & Luster Feature Extractor (103-D):** Extracts RGB/HSV moments, center-specimen stats, chromatic/metallic-luster ratios, HSV histograms, and Sobel/Laplacian texture.
+
+Combining both yields a **2,151-dimensional feature vector** for every image in `train` (`12,828`) and `test` (`2,749`).
 """
-cells.append(nbf.v4.new_markdown_cell(c7_text))
+cells.append(nbf.v4.new_markdown_cell(c8_text))
 
-# Cell 8: Feature Extraction Code
-c8_code = """# 4. Feature Extraction Function
-from feature_extractor import extract_image_features, get_feature_names
+c9_code = """# 5. GPU-Accelerated Feature Extraction Across Full Train & Test Splits
+resnet = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
+resnet = torch.nn.Sequential(*list(resnet.children())[:-1]).to(device)
+resnet.eval()
 
-# Inspect feature vector on a sample image
-sample_img = Image.open(os.path.join("samples", "pyrite.jpg"))
-sample_vector = extract_image_features(sample_img)
-feature_names = get_feature_names()
+img_transform = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+])
 
-print(f"Extracted Feature Vector Dimensions: {sample_vector.shape[0]}")
-print("Sample extracted feature values (first 10):")
-for name, val in zip(feature_names[:10], sample_vector[:10]):
-    print(f"  - {name}: {val:.4f}")
-"""
-cells.append(nbf.v4.new_code_cell(c8_code))
+def extract_split_features(split_ds, batch_size=64, desc="Extracting"):
+    deep_feats = []
+    optical_feats = []
+    labels = []
 
-# Cell 9: Dataset Compilation
-c9_code = """# 5. Extract Features Across Dataset
-from train_and_evaluate import load_mineral_dataset, CORE_CLASSES
+    n = len(split_ds)
+    for start in tqdm(range(0, n, batch_size), desc=desc):
+        end = min(start + batch_size, n)
+        batch_tensors = []
+        for idx in range(start, end):
+            item = split_ds[idx]
+            pil_img = item["image"].convert("RGB")
+            batch_tensors.append(img_transform(pil_img))
+            optical_feats.append(extract_image_features(pil_img))
+            labels.append(item["name"])
 
-print("Extracting features across the dataset...")
-X, y, target_classes = load_mineral_dataset(target_classes=CORE_CLASSES, max_samples=600, use_huggingface=False)
+        batch_t = torch.stack(batch_tensors).to(device)
+        with torch.no_grad():
+            emb = resnet(batch_t).squeeze(-1).squeeze(-1).cpu().numpy()
+        deep_feats.append(emb)
 
-print(f"Feature Matrix Shape (X): {X.shape}")
-print(f"Target Labels Shape (y): {y.shape}")
-print(f"Unique Mineral Classes: {len(np.unique(y))}")
+    X_deep = np.vstack(deep_feats).astype(np.float32)
+    X_opt = np.vstack(optical_feats).astype(np.float32)
+    X_combined = np.hstack([X_deep, X_opt])
+    y_arr = np.array(labels, dtype=np.int64)
+    return X_combined, y_arr
+
+X_train, y_train = extract_split_features(ds["train"], batch_size=64, desc="Train Split (12,828)")
+X_test, y_test = extract_split_features(ds["test"], batch_size=64, desc="Test Split (2,749)")
+
+print(f"X_train shape: {X_train.shape}, y_train shape: {y_train.shape}")
+print(f"X_test shape:  {X_test.shape}, y_test shape:  {y_test.shape}")
 """
 cells.append(nbf.v4.new_code_cell(c9_code))
 
-# Cell 10: Train/Test Split
-c10_text = """## 5. Train-Test Split and Feature Scaling
-
-In line with the assignment guidelines, we evaluate the models using a **Stratified Train-Test Split (80% Training, 20% Testing)**. Stratification preserves identical class proportions across both partitions.
-Features are normalized using `StandardScaler` to ensure zero mean and unit variance.
-"""
-cells.append(nbf.v4.new_markdown_cell(c10_text))
-
-# Cell 11: Train/Test Split Code
-c11_code = """# 6. Stratified Train-Test Split & Standardization
-le = LabelEncoder()
-y_encoded = le.fit_transform(y)
-
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y_encoded, test_size=0.20, random_state=42, stratify=y_encoded
-)
-
+# Cell 10: Standardization
+c10_code = """# 6. Feature Standardization
 scaler = StandardScaler()
 X_train_scaled = scaler.fit_transform(X_train)
 X_test_scaled = scaler.transform(X_test)
-
-print(f"Training Samples: {X_train.shape[0]}")
-print(f"Testing Samples:  {X_test.shape[0]}")
-print(f"Number of Classes: {len(le.classes_)}")
+print("StandardScaler fitted on full training split.")
 """
-cells.append(nbf.v4.new_code_cell(c11_code))
+cells.append(nbf.v4.new_code_cell(c10_code))
 
-# Cell 12: Machine Learning Models Description
-c12_text = """## 6. Training & Systematic Evaluation of 6 Machine Learning Algorithms
+# Cell 11: 6 ML Algorithms
+c11_text = """## 5. Training & Benchmarking 6 Machine Learning Algorithms on Full Dataset
 
-We evaluate **6 diverse Machine Learning algorithms** to benchmark different learning paradigms:
-1. **Logistic Regression:** Linear decision boundaries with Softmax multinomial loss.
-2. **Random Forest Classifier:** Non-linear ensemble bagging method using decision trees.
-3. **Support Vector Machine (SVC):** Non-linear kernel-based classification using the Radial Basis Function (RBF).
-4. **Gaussian Naive Bayes:** Probabilistic generative classifier assuming conditional feature independence.
-5. **K-Nearest Neighbors (KNN):** Distance-based, non-parametric instance learner.
-6. **XGBoost Classifier:** State-of-the-art gradient boosted decision tree ensemble.
+We evaluate all 6 machine learning algorithms on the official `12,828` train / `2,749` test split across all **98 mineral classes**.
 """
-cells.append(nbf.v4.new_markdown_cell(c12_text))
+cells.append(nbf.v4.new_markdown_cell(c11_text))
 
-# Cell 13: Train models code
-c13_code = """# 7. Model Training & Evaluation Loop
-models = {
-    "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
-    "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=12, random_state=42),
-    "Support Vector Machine (SVC)": SVC(kernel="rbf", probability=True, C=1.0, random_state=42),
+c12_code = """# 7. Train & Evaluate All 6 ML Models
+xgb_device = "cuda" if torch.cuda.is_available() else "cpu"
+
+classifiers = {
+    "Logistic Regression": LogisticRegression(C=1.0, max_iter=500, n_jobs=-1, random_state=42),
+    "Random Forest": RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=42),
+    "Support Vector Machine (SVC)": CalibratedClassifierCV(SVC(kernel="rbf", C=5.0, random_state=42), cv=3),
     "Gaussian Naive Bayes": GaussianNB(),
-    "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=5, weights="distance"),
-    "XGBoost": XGBClassifier(n_estimators=100, max_depth=5, learning_rate=0.1, eval_metric="mlogloss", random_state=42)
+    "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=5, weights="distance", n_jobs=-1),
+    "XGBoost": XGBClassifier(
+        n_estimators=150, max_depth=6, learning_rate=0.1,
+        tree_method="hist", device=xgb_device, eval_metric="mlogloss", random_state=42
+    ),
 }
 
 comparison_records = []
 trained_models = {}
 
-for name, clf in models.items():
-    t_start = time.time()
+for name, clf in classifiers.items():
+    print(f"Training {name}...")
+    t0 = time.time()
     clf.fit(X_train_scaled, y_train)
-    fit_duration = time.time() - t_start
-    
+    train_time = time.time() - t0
+
     y_pred = clf.predict(X_test_scaled)
-    
+
     acc = accuracy_score(y_test, y_pred)
-    prec = precision_score(y_test, y_pred, average="macro", zero_division=0)
-    rec = recall_score(y_test, y_pred, average="macro", zero_division=0)
+    prec_m = precision_score(y_test, y_pred, average="macro", zero_division=0)
+    rec_m = recall_score(y_test, y_pred, average="macro", zero_division=0)
     f1_m = f1_score(y_test, y_pred, average="macro", zero_division=0)
     f1_w = f1_score(y_test, y_pred, average="weighted", zero_division=0)
-    
+
     trained_models[name] = clf
     comparison_records.append({
         "Model": name,
         "Accuracy": round(float(acc), 4),
-        "Precision (Macro)": round(float(prec), 4),
-        "Recall (Macro)": round(float(rec), 4),
+        "Precision (Macro)": round(float(prec_m), 4),
+        "Recall (Macro)": round(float(rec_m), 4),
         "F1-Score (Macro)": round(float(f1_m), 4),
         "F1-Score (Weighted)": round(float(f1_w), 4),
-        "Train Time (s)": round(float(fit_duration), 4)
+        "Train Time (s)": round(float(train_time), 2),
     })
 
 df_metrics = pd.DataFrame(comparison_records).sort_values(by="F1-Score (Macro)", ascending=False).reset_index(drop=True)
-df_metrics
+display(df_metrics)
 """
-cells.append(nbf.v4.new_code_cell(c13_code))
+cells.append(nbf.v4.new_code_cell(c12_code))
 
-# Cell 14: Model Comparison Visualization
-c14_text = """## 7. Comparative Performance Visualizations
-
-Below, we visualize the benchmark metrics across all 6 models and display the Confusion Matrix for the best-performing model.
+# Cell 13: Visualizations & Classification Report
+c13_text = """## 6. Comparative Visualizations, Confusion Matrix & Classification Report
 """
-cells.append(nbf.v4.new_markdown_cell(c14_text))
+cells.append(nbf.v4.new_markdown_cell(c13_text))
 
-# Cell 15: Plotting Code
-c15_code = """# 8. Model Comparison Plot
-metrics_to_plot = ["Accuracy", "F1-Score (Macro)", "Precision (Macro)", "Recall (Macro)"]
+c14_code = """# 8. Model Comparison Bar Chart
+metrics_to_plot = ["Accuracy", "F1-Score (Macro)", "F1-Score (Weighted)", "Precision (Macro)"]
 x = np.arange(len(df_metrics))
 width = 0.2
 
@@ -296,87 +302,59 @@ plt.figure(figsize=(12, 6))
 for i, metric in enumerate(metrics_to_plot):
     plt.bar(x + (i - 1.5) * width, df_metrics[metric], width, label=metric)
 
-plt.xlabel("Machine Learning Algorithm", fontsize=12, fontweight="bold")
-plt.ylabel("Score", fontsize=12, fontweight="bold")
-plt.title("Performance Comparison of 6 ML Algorithms on Mineral Classification", fontsize=14, fontweight="bold", pad=15)
-plt.xticks(x, df_metrics["Model"], rotation=15, ha="right", fontsize=10)
-plt.ylim(0, 1.1)
-plt.legend(loc="lower right")
+plt.xlabel("Machine Learning Algorithm", fontweight="bold")
+plt.ylabel("Score", fontweight="bold")
+plt.title("6-Algorithm Benchmark on Full Nech-C/mineralimage5K-98 Dataset (98 Classes)", fontweight="bold")
+plt.xticks(x, df_metrics["Model"], rotation=15, ha="right")
+plt.ylim(0, 1.05)
+plt.legend(loc="upper right")
 plt.grid(axis="y", linestyle="--", alpha=0.5)
 plt.tight_layout()
 plt.show()
 """
-cells.append(nbf.v4.new_code_cell(c15_code))
+cells.append(nbf.v4.new_code_cell(c14_code))
 
-# Cell 16: Confusion Matrix Code
-c16_code = """# 9. Confusion Matrix for Best Model
+c15_code = """# 9. Top-20 Classes Confusion Matrix & Full Classification Report
 best_model_name = df_metrics.iloc[0]["Model"]
 best_clf = trained_models[best_model_name]
 best_preds = best_clf.predict(X_test_scaled)
 
-cm = confusion_matrix(y_test, best_preds)
-plt.figure(figsize=(10, 8))
-sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
-            xticklabels=le.classes_, yticklabels=le.classes_)
-plt.xlabel("Predicted Mineral", fontsize=12, fontweight="bold")
-plt.ylabel("True Mineral", fontsize=12, fontweight="bold")
-plt.title(f"Confusion Matrix: Best Performing Model ({best_model_name})", fontsize=13, fontweight="bold", pad=15)
+# Plot confusion matrix for top 20 most frequent test classes for readability
+top20_ids = pd.Series(y_test).value_counts().head(20).index.tolist()
+mask_top20 = np.isin(y_test, top20_ids) & np.isin(best_preds, top20_ids)
+cm_top20 = confusion_matrix(y_test[mask_top20], best_preds[mask_top20], labels=top20_ids)
+top20_names = [class_names[i] for i in top20_ids]
+
+plt.figure(figsize=(12, 10))
+sns.heatmap(cm_top20, annot=True, fmt="d", cmap="Blues", xticklabels=top20_names, yticklabels=top20_names)
+plt.xlabel("Predicted Mineral", fontweight="bold")
+plt.ylabel("True Mineral", fontweight="bold")
+plt.title(f"Confusion Matrix (Top 20 Classes) — {best_model_name}", fontweight="bold")
 plt.xticks(rotation=45, ha="right")
-plt.yticks(rotation=0)
 plt.tight_layout()
 plt.show()
 
-print(f"\\n--- Detailed Classification Report: {best_model_name} ---")
-print(classification_report(y_test, best_preds, target_names=le.classes_, zero_division=0))
+print(f"\\n--- Classification Report (98 Classes): {best_model_name} ---")
+print(classification_report(y_test, best_preds, target_names=class_names, zero_division=0))
 """
-cells.append(nbf.v4.new_code_cell(c16_code))
+cells.append(nbf.v4.new_code_cell(c15_code))
 
-# Cell 17: Model Persistence & Web Deployment
-c17_text = """## 8. Model Persistence & Cloud Web Application Deployment
+# Cell 16: Export Artifacts
+c16_code = """# 10. Save Full-Dataset Trained Models
+os.makedirs("colab_models", exist_ok=True)
+joblib.dump(best_clf, "colab_models/best_full_98class_model.pkl")
+joblib.dump(scaler, "colab_models/full_scaler.pkl")
 
-To fulfill Task 2 Step 5 ("Model Deployment: Deploy the model to the cloud and integrate it with a web application"), we export:
-1. `best_mineral_classifier.pkl`: Serialized best machine learning model.
-2. `scaler.pkl`: Serialized StandardScaler.
-3. `label_encoder.pkl`: Label encoder mapping integer predictions to mineral names.
-4. `model_comparison.json`: Benchmark metrics for rendering in the Streamlit web dashboard.
-"""
-cells.append(nbf.v4.new_markdown_cell(c17_text))
-
-# Cell 18: Export code
-c18_code = """# 10. Persisting Artifacts for Web App
-os.makedirs("models", exist_ok=True)
-
-joblib.dump(best_clf, "models/best_mineral_classifier.pkl")
-joblib.dump(scaler, "models/scaler.pkl")
-joblib.dump(le, "models/label_encoder.pkl")
-
-with open("models/model_comparison.json", "w") as f:
+with open("colab_models/full_model_comparison.json", "w") as f:
     json.dump(comparison_records, f, indent=4)
 
-print("All deployment artifacts successfully saved to 'models/' directory!")
-print("Streamlit Web App can now be launched locally using: streamlit run app.py")
+print(f"Saved best full-dataset model ({best_model_name}) to colab_models/!")
 """
-cells.append(nbf.v4.new_code_cell(c18_code))
-
-# Cell 19: Deployment Guide & Conclusion
-c19_text = """## 9. Cloud Deployment Guide & Summary
-
-### **How to Deploy to Streamlit Community Cloud (Free & 1-Click):**
-1. Push this folder (`app.py`, `.streamlit/`, `train_and_evaluate.py`, `feature_extractor.py`, `mineral_knowledge.py`, `requirements.txt`, `models/`, `samples/`) to [https://github.com/Ummad-mk/mineral-classifier](https://github.com/Ummad-mk/mineral-classifier).
-2. Go to [share.streamlit.io](https://share.streamlit.io/) and log in with your GitHub account (`ummad-mk`).
-3. Click **"New App"** -> Select repository `Ummad-mk/mineral-classifier`, branch `main`, and set Main file path to `app.py`.
-4. Click **"Deploy!"**
-5. Copy your live deployment URL and paste it at the very top of this notebook!
-
----
-### **Conclusion:**
-In this project, an end-to-end Machine Learning system was constructed using unstructured image data from the `Nech-C/mineralimage5K-98` dataset. By designing a domain-specific visual feature extraction pipeline (color moments, HSV distributions, and texture gradients), 6 distinct machine learning algorithms were trained and benchmarked. The best performing model was packaged into an interactive Streamlit web application ready for cloud deployment.
-"""
-cells.append(nbf.v4.new_markdown_cell(c19_text))
+cells.append(nbf.v4.new_code_cell(c16_code))
 
 nb.cells = cells
 
 with open("Mineral_Classification_System.ipynb", "w", encoding="utf-8") as f:
     nbf.write(nb, f)
 
-print("Generated Mineral_Classification_System.ipynb successfully with 20 cells!")
+print(f"Generated Mineral_Classification_System.ipynb successfully with {len(cells)} cells!")

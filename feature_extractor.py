@@ -1,11 +1,12 @@
 """
 Feature Extraction module for Unstructured Mineral Image Data.
-Extracts rich color, texture, edge, and spatial distribution features
+Extracts 103 rich optical, chromatic, metallic-luster, texture, and spatial features
 analogous to TF-IDF vectorization in unstructured text systems.
 """
 
 import numpy as np
 from PIL import Image
+
 
 def extract_image_features(image_input):
     """
@@ -18,7 +19,7 @@ def extract_image_features(image_input):
         
     Returns:
     --------
-    numpy.ndarray : 1D feature vector of shape (56,)
+    numpy.ndarray : 1D feature vector of shape (103,)
     """
     if isinstance(image_input, str):
         img = Image.open(image_input)
@@ -42,32 +43,56 @@ def extract_image_features(image_input):
     hsv_mean = np.mean(hsv_arr, axis=(0, 1))
     hsv_std = np.std(hsv_arr, axis=(0, 1))
 
-    # 3. Color Histograms in HSV - 32 features (16 Hue + 8 Saturation + 8 Value)
-    # Hue captures dominant mineral color (e.g. green malachite vs blue azurite vs yellow sulfur)
-    h_hist, _ = np.histogram(hsv_arr[:, :, 0], bins=16, range=(0.0, 1.0), density=True)
-    s_hist, _ = np.histogram(hsv_arr[:, :, 1], bins=8, range=(0.0, 1.0), density=True)
-    v_hist, _ = np.histogram(hsv_arr[:, :, 2], bins=8, range=(0.0, 1.0), density=True)
+    # 3. Center-Specimen Region (inner 64x64) RGB & HSV Stats - 18 features
+    c_rgb = rgb_arr[32:96, 32:96]
+    c_hsv = hsv_arr[32:96, 32:96]
+    c_rgb_mean = np.mean(c_rgb, axis=(0, 1))
+    c_rgb_std = np.std(c_rgb, axis=(0, 1))
+    c_rgb_med = np.median(c_rgb, axis=(0, 1))
+    c_hsv_mean = np.mean(c_hsv, axis=(0, 1))
+    c_hsv_std = np.std(c_hsv, axis=(0, 1))
+    c_hsv_med = np.median(c_hsv, axis=(0, 1))
 
-    # 4. Texture and Edge Gradients (Cleavage, Fractures, Facet Reflection) - 4 features
+    # 4. Chromatic Ratios & Metallic Luster Indicators - 8 features
+    eps = 1e-4
+    rg_ratio = c_rgb_med[0] / (c_rgb_med[1] + eps)
+    rb_ratio = c_rgb_med[0] / (c_rgb_med[2] + eps)
+    gb_ratio = c_rgb_med[1] / (c_rgb_med[2] + eps)
+
+    c_v = c_hsv[:, :, 2]
+    c_s = c_hsv[:, :, 1]
+    v_p10 = float(np.percentile(c_v, 10))
+    v_p90 = float(np.percentile(c_v, 90))
+    v_contrast = v_p90 - v_p10
+    specular_frac = float(np.mean(c_v > 0.85))
+    high_sat_frac = float(np.mean(c_s > 0.65))
+    luster_features = np.array([
+        rg_ratio, rb_ratio, gb_ratio,
+        v_p10, v_p90, v_contrast, specular_frac, high_sat_frac
+    ], dtype=np.float32)
+
+    # 5. Fine-Grained Color Histograms in HSV - 44 features (24 Hue + 10 Saturation + 10 Value)
+    h_hist, _ = np.histogram(c_hsv[:, :, 0], bins=24, range=(0.0, 1.0), density=True)
+    s_hist, _ = np.histogram(c_hsv[:, :, 1], bins=10, range=(0.0, 1.0), density=True)
+    v_hist, _ = np.histogram(c_hsv[:, :, 2], bins=10, range=(0.0, 1.0), density=True)
+
+    # 6. Texture and Edge Gradients (Cleavage, Fractures, Facet Reflection) - 6 features
     gray = np.array(img_rgb.convert("L"), dtype=np.float32) / 255.0
-    
-    # Sobel-like discrete gradient approximations
     dx = np.diff(gray, axis=1)
     dy = np.diff(gray, axis=0)
-    grad_mag = np.sqrt(dx[:-1, :]**2 + dy[:, :-1]**2)
+    grad_mag = np.sqrt(dx[:-1, :] ** 2 + dy[:, :-1] ** 2)
     grad_mean = np.mean(grad_mag)
     grad_std = np.std(grad_mag)
-    
-    # Laplacian high-frequency variance (crystalline face sharpness)
-    laplacian_kernel = np.array([[0, 1, 0], [1, -4, 1], [0, 1, 0]], dtype=np.float32)
-    # Fast 3x3 convolution
-    h, w = gray.shape
+
     lap = (gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:] - 4 * gray[1:-1, 1:-1])
     lap_var = np.var(lap)
     lap_mean = np.mean(np.abs(lap))
 
-    # 5. Spatial Quadrant Distribution (2x2 grid RGB means) - 12 features
-    # Captures specimen center vs background boundaries
+    c_grad = grad_mag[32:94, 32:94]
+    c_grad_mean = np.mean(c_grad)
+    c_grad_std = np.std(c_grad)
+
+    # 7. Spatial Quadrant Distribution (2x2 grid RGB means) - 12 features
     q_features = []
     half_h, half_w = 64, 64
     quads = [
@@ -80,34 +105,39 @@ def extract_image_features(image_input):
         q_features.extend(np.mean(q, axis=(0, 1)))
     q_features = np.array(q_features, dtype=np.float32)
 
-    # Combine all feature vectors into a single 1D representation
     feature_vector = np.concatenate([
-        rgb_mean,         # 3
-        rgb_std,          # 3
-        rgb_skew,         # 3
-        hsv_mean,         # 3
-        hsv_std,          # 3
-        h_hist,           # 16
-        s_hist,           # 8
-        v_hist,           # 8
-        [grad_mean, grad_std, lap_mean, lap_var], # 4
-        q_features        # 12
+        rgb_mean, rgb_std, rgb_skew,                                        # 9
+        hsv_mean, hsv_std,                                                  # 6
+        c_rgb_mean, c_rgb_std, c_rgb_med,                                   # 9
+        c_hsv_mean, c_hsv_std, c_hsv_med,                                   # 9
+        luster_features,                                                    # 8
+        h_hist, s_hist, v_hist,                                             # 44
+        [grad_mean, grad_std, lap_mean, lap_var, c_grad_mean, c_grad_std],  # 6
+        q_features                                                          # 12
     ]).astype(np.float32)
 
     return feature_vector
 
+
 def get_feature_names():
-    """Returns human-readable names for all extracted features."""
+    """Returns human-readable names for all 103 extracted features."""
     names = []
     names += [f"RGB_Mean_{c}" for c in ["R", "G", "B"]]
     names += [f"RGB_Std_{c}" for c in ["R", "G", "B"]]
     names += [f"RGB_Skew_{c}" for c in ["R", "G", "B"]]
     names += [f"HSV_Mean_{c}" for c in ["H", "S", "V"]]
     names += [f"HSV_Std_{c}" for c in ["H", "S", "V"]]
-    names += [f"Hue_Bin_{i}" for i in range(16)]
-    names += [f"Sat_Bin_{i}" for i in range(8)]
-    names += [f"Val_Bin_{i}" for i in range(8)]
-    names += ["Gradient_Mean", "Gradient_Std", "Laplacian_Mean", "Laplacian_Var"]
+    names += [f"Center_RGB_Mean_{c}" for c in ["R", "G", "B"]]
+    names += [f"Center_RGB_Std_{c}" for c in ["R", "G", "B"]]
+    names += [f"Center_RGB_Med_{c}" for c in ["R", "G", "B"]]
+    names += [f"Center_HSV_Mean_{c}" for c in ["H", "S", "V"]]
+    names += [f"Center_HSV_Std_{c}" for c in ["H", "S", "V"]]
+    names += [f"Center_HSV_Med_{c}" for c in ["H", "S", "V"]]
+    names += ["Ratio_RG", "Ratio_RB", "Ratio_GB", "V_P10", "V_P90", "V_Contrast", "Specular_Frac", "HighSat_Frac"]
+    names += [f"Hue_Bin_{i}" for i in range(24)]
+    names += [f"Sat_Bin_{i}" for i in range(10)]
+    names += [f"Val_Bin_{i}" for i in range(10)]
+    names += ["Gradient_Mean", "Gradient_Std", "Laplacian_Mean", "Laplacian_Var", "Center_Grad_Mean", "Center_Grad_Std"]
     for q in range(1, 5):
         names += [f"Quad{q}_Mean_{c}" for c in ["R", "G", "B"]]
     return names

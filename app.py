@@ -239,7 +239,7 @@ def load_artifacts():
         from train_and_evaluate import main as run_train
         run_train()
 
-    model = joblib.load(os.path.join(models_dir, "best_mineral_classifier.pkl"))
+    best_model = joblib.load(os.path.join(models_dir, "best_mineral_classifier.pkl"))
     scaler = joblib.load(os.path.join(models_dir, "scaler.pkl"))
     label_encoder = joblib.load(os.path.join(models_dir, "label_encoder.pkl"))
 
@@ -249,27 +249,48 @@ def load_artifacts():
         with open(comparison_path, "r") as f:
             comparison_data = json.load(f)
 
-    return model, scaler, label_encoder, comparison_data
+    all_models_path = os.path.join(models_dir, "all_models.pkl")
+    if os.path.exists(all_models_path):
+        all_models = joblib.load(all_models_path)
+    else:
+        fallback_name = "Best Classifier"
+        if comparison_data:
+            sorted_comp = sorted(comparison_data, key=lambda x: x.get("F1-Score (Macro)", 0), reverse=True)
+            fallback_name = sorted_comp[0]["Model"]
+        all_models = {fallback_name: best_model}
+
+    return all_models, best_model, scaler, label_encoder, comparison_data
 
 
 try:
-    model, scaler, label_encoder, comparison_data = load_artifacts()
+    all_models, best_model, scaler, label_encoder, comparison_data = load_artifacts()
     classes = list(label_encoder.classes_)
 except Exception as e:
     st.error(f"Error loading model artifacts: {e}")
     st.stop()
 
-best_model_name = "Random Forest"
-best_acc_str = "100.0%"
-if comparison_data:
-    sorted_comp = sorted(comparison_data, key=lambda x: x.get("F1-Score (Macro)", 0), reverse=True)
-    best_model_name = sorted_comp[0]["Model"]
-    best_acc_str = f"{sorted_comp[0]['Accuracy'] * 100:.1f}%"
+model_metrics_map = {row["Model"]: row for row in comparison_data}
+ranked_models = (
+    [r["Model"] for r in sorted(comparison_data, key=lambda x: x.get("F1-Score (Macro)", 0), reverse=True) if r["Model"] in all_models]
+    if comparison_data else list(all_models.keys())
+)
+if not ranked_models:
+    ranked_models = list(all_models.keys())
 
 # Sidebar
 with st.sidebar:
     st.markdown("### Mineral Classifier")
     st.caption("AIC354 · Machine Learning Fundamentals")
+    st.markdown("---")
+    st.markdown("**Classifier Selection**")
+    active_model_name = st.selectbox(
+        "Select Active Classifier",
+        ranked_models,
+        index=0,
+        format_func=lambda m: f"{m} ({model_metrics_map[m]['Accuracy']*100:.1f}%)" if m in model_metrics_map else m
+    )
+    model = all_models[active_model_name]
+    active_acc_str = f"{model_metrics_map[active_model_name]['Accuracy'] * 100:.1f}%" if active_model_name in model_metrics_map else "N/A"
     st.markdown("---")
     st.markdown("**Academic Context**")
     st.markdown(
@@ -282,12 +303,14 @@ with st.sidebar:
     st.markdown(f"- [GitHub Repository]({GITHUB_REPO_URL})")
     st.markdown(f"- [Hugging Face Dataset]({HF_DATASET_URL})")
     st.markdown("---")
-    st.markdown("**Feature Vector (63-D)**")
+    st.markdown("**Feature Vector (103-D)**")
     st.markdown(
         "1. RGB & HSV Color Moments (15)\n"
-        "2. HSV Color Histograms (32)\n"
-        "3. Sobel & Laplacian Texture (4)\n"
-        "4. 2×2 Spatial Quadrants (12)"
+        "2. Center-Specimen Stats (18)\n"
+        "3. Chromatic & Luster Ratios (8)\n"
+        "4. HSV Color Histograms (44)\n"
+        "5. Sobel & Laplacian Texture (6)\n"
+        "6. 2×2 Spatial Quadrants (12)"
     )
 
 # Main Header
@@ -295,8 +318,8 @@ st.markdown('<div class="hero-eyebrow">AIC354 · Unstructured Image Classificati
 st.markdown('<div class="hero-title">Geological Mineral Specimen Classifier</div>', unsafe_allow_html=True)
 st.markdown(
     '<div class="hero-subtitle">'
-    'Automated mineral identification from specimen photography using 63-dimensional optical, '
-    'chromatic, and surface-texture features benchmarked across six machine learning algorithms.'
+    'Automated mineral identification from specimen photography using 103-dimensional optical, '
+    'chromatic-luster, and surface-texture features benchmarked across six machine learning algorithms.'
     '</div>',
     unsafe_allow_html=True
 )
@@ -305,7 +328,7 @@ st.markdown(
     f"""
     <div class="pill-row">
         <span class="meta-pill"><strong>Dataset:</strong> Nech-C/mineralimage5K-98</span>
-        <span class="meta-pill"><strong>Active Classifier:</strong> {best_model_name} ({best_acc_str})</span>
+        <span class="meta-pill"><strong>Active Classifier:</strong> {active_model_name} ({active_acc_str})</span>
         <span class="meta-pill"><strong>Classes Loaded:</strong> {len(classes)} minerals</span>
         <a class="meta-pill" href="{GITHUB_REPO_URL}" target="_blank"><strong>GitHub:</strong> Ummad-mk/mineral-classifier ↗</a>
     </div>
@@ -366,11 +389,11 @@ with tab_id:
 
             # Extract features once for both telemetry and inference
             feat_vec = extract_image_features(input_image)
-            with st.expander("Extracted Visual Feature Telemetry (63-D)", expanded=False):
+            with st.expander("Extracted Visual Feature Telemetry (103-D)", expanded=False):
                 t1, t2, t3 = st.columns(3)
                 t1.metric("Mean Hue", f"{feat_vec[9]:.3f}")
                 t2.metric("Mean Value", f"{feat_vec[11]:.3f}")
-                t3.metric("Edge Roughness", f"{feat_vec[47]:.3f}")
+                t3.metric("Edge Roughness", f"{feat_vec[85]:.3f}")
                 st.caption("Computed from standardized 128×128 RGB/HSV tensors and Sobel/Laplacian gradients.")
 
     with col_right:
@@ -398,7 +421,7 @@ with tab_id:
             st.markdown(
                 f"""
                 <div class="result-banner">
-                    <div class="result-kicker">Top Identification · {best_model_name}</div>
+                    <div class="result-kicker">Top Identification · {active_model_name}</div>
                     <div class="result-name-row">
                         <div>
                             <span class="result-name">{pred_class.capitalize()}</span>
@@ -468,7 +491,7 @@ with tab_id:
 with tab_bench:
     st.markdown("#### Six-Algorithm Benchmark Evaluation")
     st.markdown(
-        "All six classifiers were trained and evaluated on identical 63-dimensional feature vectors "
+        "All six classifiers were trained and evaluated on identical 103-dimensional feature vectors "
         "using a stratified 80/20 train-test split and `StandardScaler` normalization."
     )
 
@@ -516,7 +539,7 @@ with tab_arch:
                 <h4 style="margin-top:0;">System Pipeline</h4>
                 <ol style="color:#44403C; line-height:1.7; padding-left:1.2rem;">
                     <li><strong>Data Ingestion:</strong> Loads <code>Nech-C/mineralimage5K-98</code> via Hugging Face <code>datasets</code>.</li>
-                    <li><strong>Visual Vectorization:</strong> Converts unstructured RGB images into 63-D feature vectors (color moments, HSV histograms, Sobel/Laplacian texture, quadrant means).</li>
+                    <li><strong>Visual Vectorization:</strong> Converts unstructured RGB images into 103-D feature vectors (color moments, center-crop stats, chromatic/luster ratios, HSV histograms, Sobel/Laplacian texture, quadrant means).</li>
                     <li><strong>Model Benchmarking:</strong> Compares Logistic Regression, Random Forest, SVC (RBF), Gaussian Naive Bayes, KNN, and XGBoost.</li>
                     <li><strong>Cloud Web App:</strong> Serves the top-ranked serialized model via Streamlit.</li>
                 </ol>

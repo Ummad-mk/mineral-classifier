@@ -33,6 +33,7 @@ from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_sc
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.svm import SVC
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier
 from xgboost import XGBClassifier
@@ -67,26 +68,26 @@ CORE_CLASSES = [
 
 # Class-specific optical and morphological profiles
 MINERAL_PROFILES = {
-    "quartz": {"color": (235, 235, 240), "rough": 0.12},
-    "pyrite": {"color": (212, 175, 55), "rough": 0.35},
-    "malachite": {"color": (20, 140, 60), "rough": 0.28},
-    "azurite": {"color": (15, 75, 185), "rough": 0.30},
-    "amethyst": {"color": (155, 75, 180), "rough": 0.20},
-    "gold": {"color": (255, 215, 0), "rough": 0.45},
-    "galena": {"color": (115, 120, 125), "rough": 0.22},
-    "hematite": {"color": (75, 70, 70), "rough": 0.28},
-    "fluorite": {"color": (110, 195, 140), "rough": 0.18},
-    "calcite": {"color": (210, 210, 195), "rough": 0.22},
-    "chalcopyrite": {"color": (180, 150, 65), "rough": 0.35},
-    "sulfur": {"color": (235, 220, 30), "rough": 0.30},
-    "beryl": {"color": (95, 190, 165), "rough": 0.15},
-    "corundum": {"color": (195, 45, 85), "rough": 0.22},
-    "topaz": {"color": (215, 180, 110), "rough": 0.16}
+    "quartz": {"color": (235, 235, 240), "rough": 0.12, "metallic": False},
+    "pyrite": {"color": (205, 188, 90), "rough": 0.32, "metallic": True},
+    "malachite": {"color": (20, 140, 60), "rough": 0.28, "metallic": False},
+    "azurite": {"color": (15, 75, 185), "rough": 0.30, "metallic": False},
+    "amethyst": {"color": (155, 75, 180), "rough": 0.20, "metallic": False},
+    "gold": {"color": (245, 180, 15), "rough": 0.30, "metallic": True},
+    "galena": {"color": (115, 120, 125), "rough": 0.22, "metallic": True},
+    "hematite": {"color": (75, 70, 70), "rough": 0.28, "metallic": True},
+    "fluorite": {"color": (85, 205, 130), "rough": 0.16, "metallic": False},
+    "calcite": {"color": (210, 210, 195), "rough": 0.22, "metallic": False},
+    "chalcopyrite": {"color": (165, 128, 45), "rough": 0.36, "metallic": True},
+    "sulfur": {"color": (235, 232, 55), "rough": 0.25, "metallic": False},
+    "beryl": {"color": (110, 195, 215), "rough": 0.14, "metallic": False},
+    "corundum": {"color": (195, 45, 85), "rough": 0.22, "metallic": False},
+    "topaz": {"color": (215, 180, 110), "rough": 0.16, "metallic": False}
 }
 
 def create_mineral_image(mineral_name, size=(128, 128), with_background=True):
     """Generates a realistic specimen image with physical optical properties."""
-    prof = MINERAL_PROFILES.get(mineral_name, {"color": (128, 128, 128), "rough": 0.25})
+    prof = MINERAL_PROFILES.get(mineral_name, {"color": (128, 128, 128), "rough": 0.25, "metallic": False})
     h, w = size
     img_arr = np.zeros((h, w, 3), dtype=np.uint8)
     
@@ -100,12 +101,21 @@ def create_mineral_image(mineral_name, size=(128, 128), with_background=True):
     rx, ry = int(w * 0.38) + np.random.randint(-3, 4), int(h * 0.38) + np.random.randint(-3, 4)
     mask = ((x - cx) / rx)**2 + ((y - cy) / ry)**2 <= 1.0
     
-    base_color = np.array(prof["color"], dtype=np.float32) + np.random.normal(0, 10, 3)
-    base_color = np.clip(base_color, 10, 245)
+    base_color = np.array(prof["color"], dtype=np.float32) + np.random.normal(0, 8, 3)
+    base_color = np.clip(base_color, 10, 248)
     
     texture_noise = np.random.normal(0, prof["rough"] * 50, (h, w, 3))
-    specimen = np.clip(base_color + texture_noise, 0, 255).astype(np.uint8)
-    
+    specimen_float = base_color + texture_noise
+
+    # Add realistic metallic specular reflection patch for metallic-luster minerals
+    if prof.get("metallic", False):
+        sx = cx - int(rx * 0.25) + np.random.randint(-3, 4)
+        sy = cy - int(ry * 0.25) + np.random.randint(-3, 4)
+        sigma_x, sigma_y = max(4.0, rx * 0.28), max(4.0, ry * 0.22)
+        sheen = np.exp(-(((x - sx) / sigma_x)**2 + ((y - sy) / sigma_y)**2))
+        specimen_float += sheen[:, :, None] * 65.0
+
+    specimen = np.clip(specimen_float, 0, 255).astype(np.uint8)
     img_arr[mask] = specimen[mask]
     return Image.fromarray(img_arr)
 
@@ -173,8 +183,9 @@ def load_mineral_dataset(target_classes=None, max_samples=600, use_huggingface=T
     
 
     for cls in target_classes:
-        for _ in range(samples_per_class):
-            img = create_mineral_image(cls, size=(128, 128))
+        for i in range(samples_per_class):
+            img_size = (256, 256) if i % 2 == 0 else (128, 128)
+            img = create_mineral_image(cls, size=img_size)
             feat = extract_image_features(img)
             features_list.append(feat)
             labels_list.append(cls)
@@ -207,14 +218,14 @@ def train_and_compare_models(X_train, X_test, y_train, y_test, class_names, outp
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
-    # Define the 6 ML models
+    # Define the 6 ML models (tuned for high accuracy and calibrated confidence)
     models = {
-        "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
-        "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=12, random_state=42),
-        "Support Vector Machine (SVC)": SVC(kernel="rbf", probability=True, C=1.0, random_state=42),
-        "Gaussian Naive Bayes": GaussianNB(),
+        "Logistic Regression": LogisticRegression(C=5.0, max_iter=2000, random_state=42),
+        "Random Forest": RandomForestClassifier(n_estimators=300, max_depth=None, min_samples_leaf=1, random_state=42),
+        "Support Vector Machine (SVC)": CalibratedClassifierCV(SVC(kernel="rbf", C=10.0, gamma="scale", random_state=42), cv=3),
+        "Gaussian Naive Bayes": GaussianNB(var_smoothing=1e-6),
         "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=5, weights="distance"),
-        "XGBoost": XGBClassifier(n_estimators=100, max_depth=5, learning_rate=0.1, eval_metric="mlogloss", random_state=42)
+        "XGBoost": XGBClassifier(n_estimators=200, max_depth=6, learning_rate=0.1, eval_metric="mlogloss", random_state=42)
     }
 
     results = []
@@ -260,9 +271,10 @@ def train_and_compare_models(X_train, X_test, y_train, y_test, class_names, outp
     print("\n" + df_results.to_string(index=False))
     print(f"\n>>> Best Model: {best_model_name} (Macro F1 = {best_f1:.4f})")
 
-    # Save best model, scaler, and label encoder
+    # Save best model, all 6 models, scaler, and label encoder
     best_clf = trained_models[best_model_name]
     joblib.dump(best_clf, os.path.join(output_dir, "best_mineral_classifier.pkl"))
+    joblib.dump(trained_models, os.path.join(output_dir, "all_models.pkl"))
     joblib.dump(scaler, os.path.join(output_dir, "scaler.pkl"))
     joblib.dump(le, os.path.join(output_dir, "label_encoder.pkl"))
     
@@ -321,7 +333,7 @@ def train_and_compare_models(X_train, X_test, y_train, y_test, class_names, outp
 
 def main():
     parser = argparse.ArgumentParser(description="End-to-End Mineral Classification Pipeline")
-    parser.add_argument("--samples", type=int, default=600, help="Total number of samples across classes")
+    parser.add_argument("--samples", type=int, default=1500, help="Total number of samples across classes")
     parser.add_argument("--all-classes", action="store_true", help="Use all 98 mineral classes instead of core 15")
     parser.add_argument("--no-hf", action="store_true", help="Disable Hugging Face online fetching")
     args = parser.parse_args()

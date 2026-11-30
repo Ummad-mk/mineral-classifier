@@ -15,7 +15,7 @@ c0_text = """# Assignment 4 (Semester Project): End-to-End Machine Learning Syst
 ### **Instructor:** Dr. Rao Muhammad Adeel Nawab
 ### **Institution:** COMSATS University Islamabad, Lahore Campus
 ### **Program:** BS Software Engineering | Fall 2026
-### **Project Title:** Geological Mineral Specimen Classification System from Unstructured Image Data (Full 98-Class Dataset)
+### **Project Title:** Geological Mineral Specimen Classification System from Unstructured Image Data (Top-20 Core Mineral Classes)
 
 ---
 ## 🌐 **LIVE CLOUD DEPLOYMENT LINK & REPOSITORY**
@@ -35,10 +35,10 @@ cells.append(nbf.v4.new_markdown_cell(c0_text))
 c1_text = """## 1. Project Overview & Learning Outcomes
 
 ### **Aim of Assignment 4:**
-Develop an end-to-end Machine Learning system from unstructured image data using the **full `Nech-C/mineralimage5K-98` dataset** (18,326 real mineral specimen images across 98 mineral species).
+Develop an end-to-end Machine Learning system from unstructured image data using the **Top-20 most frequent mineral classes** from the real-world **`Nech-C/mineralimage5K-98`** dataset.
 
 ### **Pipeline Summary:**
-1. **Full Dataset Acquisition:** Load `Nech-C/mineralimage5K-98` (`12,828` training, `2,749` validation, `2,749` test images across `98` classes).
+1. **Dataset Acquisition & Top-20 Filtering:** Load `Nech-C/mineralimage5K-98` from Hugging Face and filter to the Top-20 most frequent mineral species across `train`, `validation`, and `test`.
 2. **Hybrid Visual Feature Extraction:**
    - **Pre-trained ResNet50 Deep Embeddings (2,048-D)** accelerated on Google Colab T4 GPU.
    - **Domain-Specific Optical & Luster Features (103-D)** capturing RGB/HSV moments, center-crop stats, chromatic/metallic-luster ratios, HSV histograms, and Sobel/Laplacian texture.
@@ -113,40 +113,55 @@ if torch.cuda.is_available():
 cells.append(nbf.v4.new_code_cell(c3_code))
 
 # Cell 4: Dataset Acquisition
-c4_text = """## 2. Full Dataset Acquisition: `Nech-C/mineralimage5K-98`
+c4_text = """## 2. Dataset Acquisition & Top-20 Class Filtering: `Nech-C/mineralimage5K-98`
 
-We download and load the **entire dataset** directly from Hugging Face (`train`: `12,828` images, `validation`: `2,749` images, `test`: `2,749` images across **98 mineral species**).
+We download `Nech-C/mineralimage5K-98` from Hugging Face and filter to the **Top-20 most frequent mineral species** across the official `train`, `validation`, and `test` splits.
 """
 cells.append(nbf.v4.new_markdown_cell(c4_text))
 
-c5_code = """# 3. Load Full Dataset from Hugging Face
-ds = load_dataset("Nech-C/mineralimage5K-98")
-class_names = ds["train"].features["name"].names
+c5_code = """# 3. Load Dataset from Hugging Face & Filter to Top-20 Classes
+from collections import Counter
 
-print(ds)
-print(f"Total Mineral Classes: {len(class_names)}")
-print(f"Train Split:      {len(ds['train']):,} images")
-print(f"Validation Split: {len(ds['validation']):,} images")
-print(f"Test Split:       {len(ds['test']):,} images")
-print("Sample classes:", class_names[:15])
+ds = load_dataset("Nech-C/mineralimage5K-98")
+orig_names = ds["train"].features["name"].names
+
+top20_counts = Counter(ds["train"]["name"]).most_common(20)
+top20_orig_ids = [cid for cid, _ in top20_counts]
+id_map = {orig_id: new_id for new_id, orig_id in enumerate(top20_orig_ids)}
+class_names = [orig_names[cid] for cid in top20_orig_ids]
+
+def filter_split(split):
+    raw_lbls = split["name"]
+    keep_idx = [i for i, lbl in enumerate(raw_lbls) if lbl in id_map]
+    return split.select(keep_idx)
+
+train_ds = filter_split(ds["train"])
+val_ds = filter_split(ds["validation"])
+test_ds = filter_split(ds["test"])
+
+print(f"Selected Top-20 Mineral Classes ({len(class_names)}): {class_names}")
+print(f"Train Split:      {len(train_ds):,} images")
+print(f"Validation Split: {len(val_ds):,} images")
+print(f"Test Split:       {len(test_ds):,} images")
+print(f"Total Instances:  {len(train_ds) + len(val_ds) + len(test_ds):,} images")
 """
 cells.append(nbf.v4.new_code_cell(c5_code))
 
 # Cell 6: EDA & Sample Visualizations
 c6_text = """## 3. Exploratory Data Analysis (EDA) & Real Specimen Visualization
 
-Below we inspect the class distribution across the 98 mineral species and visualize real specimen photographs from the training split.
+Below we inspect the class distribution across the **20 selected mineral species** and visualize real specimen photographs from the training split.
 """
 cells.append(nbf.v4.new_markdown_cell(c6_text))
 
-c7_code = """# 4. Class Distribution & Real Specimen Grid
-train_labels = np.array(ds["train"]["name"])
-counts = pd.Series(train_labels).value_counts().head(20)
+c7_code = """# 4. Class Distribution & Real Specimen Grid (Top-20 Classes)
+train_labels = np.array([id_map[lbl] for lbl in train_ds["name"]])
+counts = pd.Series(train_labels).value_counts().sort_values(ascending=False)
 counts.index = [class_names[i] for i in counts.index]
 
 plt.figure(figsize=(12, 5))
 sns.barplot(x=counts.index, y=counts.values, palette="viridis")
-plt.title("Top 20 Most Frequent Mineral Classes in Training Split (98 Total Classes)", fontweight="bold")
+plt.title("Class Distribution Across Top-20 Mineral Classes (Training Split)", fontweight="bold")
 plt.xlabel("Mineral Species")
 plt.ylabel("Image Count")
 plt.xticks(rotation=35, ha="right")
@@ -155,15 +170,16 @@ plt.show()
 
 # Display 8 real mineral specimens
 fig, axes = plt.subplots(2, 4, figsize=(14, 7))
+step = max(1, len(train_ds) // 8)
 for idx in range(8):
     ax = axes[idx // 4, idx % 4]
-    item = ds["train"][idx * 100]
-    label = class_names[item["name"]]
+    item = train_ds[idx * step]
+    label = class_names[id_map[item["name"]]]
     ax.imshow(item["image"].convert("RGB"))
     ax.set_title(f"{label.capitalize()}", fontsize=11, fontweight="bold")
     ax.axis("off")
 
-plt.suptitle("Real Mineral Specimens from Nech-C/mineralimage5K-98", fontsize=14, fontweight="bold", y=0.98)
+plt.suptitle("Real Mineral Specimens from Nech-C/mineralimage5K-98 (Top-20 Classes)", fontsize=14, fontweight="bold", y=0.98)
 plt.tight_layout()
 plt.show()
 """
@@ -210,7 +226,7 @@ class HFMineralDataset(Dataset):
     def __getitem__(self, idx):
         item = self.ds[idx]
         img = item["image"].convert("RGB")
-        return self.transform(img), int(item["name"])
+        return self.transform(img), id_map[int(item["name"])]
 
 num_classes = len(class_names)
 ft_model = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
@@ -218,8 +234,8 @@ ft_model.fc = torch.nn.Linear(ft_model.fc.in_features, num_classes)
 ft_model = ft_model.to(device)
 
 if torch.cuda.is_available():
-    train_loader = DataLoader(HFMineralDataset(ds["train"], train_aug), batch_size=64, shuffle=True, num_workers=2, pin_memory=True)
-    val_loader = DataLoader(HFMineralDataset(ds["validation"], eval_transform), batch_size=64, shuffle=False, num_workers=2, pin_memory=True)
+    train_loader = DataLoader(HFMineralDataset(train_ds, train_aug), batch_size=64, shuffle=True, num_workers=2, pin_memory=True)
+    val_loader = DataLoader(HFMineralDataset(val_ds, eval_transform), batch_size=64, shuffle=False, num_workers=2, pin_memory=True)
 
     epochs = 6
     criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.1)
@@ -257,7 +273,7 @@ if torch.cuda.is_available():
                 correct += (preds == lbls).sum().item()
                 total += lbls.size(0)
         val_acc = correct / total
-        print(f"Epoch {epoch}/{epochs} | Train Loss: {running_loss / len(ds['train']):.4f} | Val Acc: {val_acc:.4f}")
+        print(f"Epoch {epoch}/{epochs} | Train Loss: {running_loss / len(train_ds):.4f} | Val Acc: {val_acc:.4f}")
         if val_acc > best_val_acc:
             best_val_acc = val_acc
             best_state = {k: v.cpu() for k, v in ft_model.state_dict().items()}
@@ -283,7 +299,7 @@ def extract_split_features(split_ds, batch_size=64, desc="Extracting"):
             pil_img = item["image"].convert("RGB")
             batch_tensors.append(eval_transform(pil_img))
             optical_feats.append(extract_image_features(pil_img))
-            labels.append(item["name"])
+            labels.append(id_map[int(item["name"])])
 
         batch_t = torch.stack(batch_tensors).to(device)
         with torch.no_grad():
@@ -296,8 +312,8 @@ def extract_split_features(split_ds, batch_size=64, desc="Extracting"):
     y_arr = np.array(labels, dtype=np.int64)
     return X_combined, y_arr
 
-X_train, y_train = extract_split_features(ds["train"], batch_size=64, desc="Train Split (12,828)")
-X_test, y_test = extract_split_features(ds["test"], batch_size=64, desc="Test Split (2,749)")
+X_train, y_train = extract_split_features(train_ds, batch_size=64, desc=f"Train Split ({len(train_ds):,})")
+X_test, y_test = extract_split_features(test_ds, batch_size=64, desc=f"Test Split ({len(test_ds):,})")
 
 print(f"X_train shape: {X_train.shape}, y_train shape: {y_train.shape}")
 print(f"X_test shape:  {X_test.shape}, y_test shape:  {y_test.shape}")
@@ -318,9 +334,9 @@ print(f"Standardized & reduced to {X_train_pca.shape[1]} PCA components (explain
 cells.append(nbf.v4.new_code_cell(c10_code))
 
 # Cell 11: 6 ML Algorithms
-c11_text = """## 5. Training & Benchmarking 6 Machine Learning Algorithms on Full Dataset
+c11_text = """## 5. Training & Benchmarking 6 Machine Learning Algorithms (Top-20 Classes)
 
-We evaluate all 6 machine learning algorithms on the official `12,828` train / `2,749` test split across all **98 mineral classes**.
+We evaluate all 6 machine learning algorithms on the official `train` / `test` split across the **Top-20 mineral classes**.
 """
 cells.append(nbf.v4.new_markdown_cell(c11_text))
 
@@ -388,7 +404,7 @@ for i, metric in enumerate(metrics_to_plot):
 
 plt.xlabel("Machine Learning Algorithm", fontweight="bold")
 plt.ylabel("Score", fontweight="bold")
-plt.title("6-Algorithm Benchmark on Full Nech-C/mineralimage5K-98 Dataset (98 Classes)", fontweight="bold")
+plt.title("6-Algorithm Benchmark on Nech-C/mineralimage5K-98 (Top-20 Classes)", fontweight="bold")
 plt.xticks(x, df_metrics["Model"], rotation=15, ha="right")
 plt.ylim(0, 1.05)
 plt.legend(loc="upper right")
@@ -418,7 +434,7 @@ plt.xticks(rotation=45, ha="right")
 plt.tight_layout()
 plt.show()
 
-print(f"\\n--- Classification Report (98 Classes): {best_model_name} ---")
+print(f"\\n--- Classification Report (Top-20 Classes): {best_model_name} ---")
 print(classification_report(y_test, best_preds, target_names=class_names, zero_division=0))
 """
 cells.append(nbf.v4.new_code_cell(c15_code))

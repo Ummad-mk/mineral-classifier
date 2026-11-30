@@ -169,27 +169,105 @@ plt.show()
 """
 cells.append(nbf.v4.new_code_cell(c7_code))
 
-# Cell 8: Hybrid Feature Extraction
-c8_text = """## 4. Hybrid Feature Extraction on the Full Dataset
+# Cell 8: Hybrid Feature Extraction (Fine-Tuned ResNet50 + Optical/Luster)
+c8_text = """## 4. Domain-Adapted Hybrid Feature Extraction on the Full Dataset
 
-To capture both fine-grained crystal morphology and optical/color-luster properties across all 98 classes:
-1. **Pre-trained ResNet50 Backbone (2,048-D):** Extracts deep semantic & structural representations in batches on GPU.
-2. **Optical & Luster Feature Extractor (103-D):** Extracts RGB/HSV moments, center-specimen stats, chromatic/metallic-luster ratios, HSV histograms, and Sobel/Laplacian texture.
+To maximize accuracy across all 98 mineral species while keeping all 6 classical ML models:
+1. **Fine-Tune ResNet50 on `train` (GPU):** Adapts the ResNet50 backbone to mineral crystal structures, textures, and colors using mixed-precision (`fp16`) training with `validation` monitoring (zero `test` leakage).
+2. **Extract Mineral-Adapted Deep Embeddings (2,048-D):** Extracts 2,048-D representations from the fine-tuned ResNet50.
+3. **Optical & Luster Feature Extractor (103-D):** Extracts RGB/HSV moments, center-specimen stats, chromatic/metallic-luster ratios, HSV histograms, and Sobel/Laplacian texture.
 
 Combining both yields a **2,151-dimensional feature vector** for every image in `train` (`12,828`) and `test` (`2,749`).
 """
 cells.append(nbf.v4.new_markdown_cell(c8_text))
 
-c9_code = """# 5. GPU-Accelerated Feature Extraction Across Full Train & Test Splits
-resnet = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
-resnet = torch.nn.Sequential(*list(resnet.children())[:-1]).to(device)
-resnet.eval()
+c9_code = """# 5. Fine-Tune ResNet50 on Train Split (Domain Adaptation) & Extract 2,151-D Features
+from torch.utils.data import Dataset, DataLoader
 
-img_transform = transforms.Compose([
+train_aug = transforms.Compose([
+    transforms.RandomResizedCrop(224, scale=(0.75, 1.0)),
+    transforms.RandomHorizontalFlip(),
+    transforms.RandomVerticalFlip(p=0.2),
+    transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.1),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+])
+
+eval_transform = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
+
+class HFMineralDataset(Dataset):
+    def __init__(self, hf_split, transform):
+        self.ds = hf_split
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.ds)
+
+    def __getitem__(self, idx):
+        item = self.ds[idx]
+        img = item["image"].convert("RGB")
+        return self.transform(img), int(item["name"])
+
+num_classes = len(class_names)
+ft_model = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
+ft_model.fc = torch.nn.Linear(ft_model.fc.in_features, num_classes)
+ft_model = ft_model.to(device)
+
+if torch.cuda.is_available():
+    train_loader = DataLoader(HFMineralDataset(ds["train"], train_aug), batch_size=64, shuffle=True, num_workers=2, pin_memory=True)
+    val_loader = DataLoader(HFMineralDataset(ds["validation"], eval_transform), batch_size=64, shuffle=False, num_workers=2, pin_memory=True)
+
+    epochs = 6
+    criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.1)
+    optimizer = torch.optim.AdamW([
+        {"params": [p for n, p in ft_model.named_parameters() if not n.startswith("fc.")], "lr": 1e-4, "weight_decay": 1e-4},
+        {"params": ft_model.fc.parameters(), "lr": 1e-3, "weight_decay": 1e-4},
+    ])
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+    scaler_amp = torch.amp.GradScaler("cuda")
+
+    best_val_acc = 0.0
+    best_state = None
+    for epoch in range(1, epochs + 1):
+        ft_model.train()
+        running_loss = 0.0
+        for imgs, lbls in tqdm(train_loader, desc=f"Fine-tuning Epoch {epoch}/{epochs}"):
+            imgs, lbls = imgs.to(device, non_blocking=True), lbls.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            with torch.amp.autocast("cuda"):
+                logits = ft_model(imgs)
+                loss = criterion(logits, lbls)
+            scaler_amp.scale(loss).backward()
+            scaler_amp.step(optimizer)
+            scaler_amp.update()
+            running_loss += loss.item() * imgs.size(0)
+        scheduler.step()
+
+        ft_model.eval()
+        correct, total = 0, 0
+        with torch.no_grad():
+            for imgs, lbls in val_loader:
+                imgs, lbls = imgs.to(device, non_blocking=True), lbls.to(device, non_blocking=True)
+                with torch.amp.autocast("cuda"):
+                    preds = ft_model(imgs).argmax(dim=1)
+                correct += (preds == lbls).sum().item()
+                total += lbls.size(0)
+        val_acc = correct / total
+        print(f"Epoch {epoch}/{epochs} | Train Loss: {running_loss / len(ds['train']):.4f} | Val Acc: {val_acc:.4f}")
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
+            best_state = {k: v.cpu() for k, v in ft_model.state_dict().items()}
+
+    if best_state is not None:
+        ft_model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
+    print(f"Best Fine-Tuned ResNet50 Val Accuracy: {best_val_acc:.4%}")
+
+resnet = torch.nn.Sequential(*list(ft_model.children())[:-1]).to(device)
+resnet.eval()
 
 def extract_split_features(split_ds, batch_size=64, desc="Extracting"):
     deep_feats = []
@@ -203,7 +281,7 @@ def extract_split_features(split_ds, batch_size=64, desc="Extracting"):
         for idx in range(start, end):
             item = split_ds[idx]
             pil_img = item["image"].convert("RGB")
-            batch_tensors.append(img_transform(pil_img))
+            batch_tensors.append(eval_transform(pil_img))
             optical_feats.append(extract_image_features(pil_img))
             labels.append(item["name"])
 
@@ -232,7 +310,7 @@ scaler = StandardScaler()
 X_train_scaled = scaler.fit_transform(X_train)
 X_test_scaled = scaler.transform(X_test)
 
-pca = PCA(n_components=128, random_state=42)
+pca = PCA(n_components=256, random_state=42)
 X_train_pca = pca.fit_transform(X_train_scaled)
 X_test_pca = pca.transform(X_test_scaled)
 print(f"Standardized & reduced to {X_train_pca.shape[1]} PCA components (explained variance: {pca.explained_variance_ratio_.sum():.2%}).")
@@ -250,13 +328,13 @@ c12_code = """# 7. Train & Evaluate All 6 ML Models
 xgb_device = "cuda" if torch.cuda.is_available() else "cpu"
 
 classifiers = {
-    "Logistic Regression": LogisticRegression(C=1.0, max_iter=300, n_jobs=-1, random_state=42),
-    "Random Forest": RandomForestClassifier(n_estimators=150, n_jobs=-1, random_state=42),
-    "Support Vector Machine (LinearSVC)": CalibratedClassifierCV(LinearSVC(C=1.0, max_iter=500, dual=False, random_state=42), cv=3),
+    "Logistic Regression": LogisticRegression(C=1.0, max_iter=500, n_jobs=-1, random_state=42),
+    "Random Forest": RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=42),
+    "Support Vector Machine (LinearSVC)": CalibratedClassifierCV(LinearSVC(C=0.5, max_iter=1500, dual=False, random_state=42), cv=3),
     "Gaussian Naive Bayes": GaussianNB(),
-    "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=5, weights="distance", n_jobs=-1),
+    "K-Nearest Neighbors (KNN)": KNeighborsClassifier(n_neighbors=7, weights="distance", n_jobs=-1),
     "XGBoost": XGBClassifier(
-        n_estimators=50, max_depth=4, learning_rate=0.15,
+        n_estimators=80, max_depth=4, learning_rate=0.12,
         tree_method="hist", device=xgb_device, eval_metric="mlogloss", random_state=42
     ),
 }

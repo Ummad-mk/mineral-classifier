@@ -63,7 +63,8 @@ ALL_98_CLASSES = [
 CORE_CLASSES = [
     "quartz", "pyrite", "malachite", "azurite", "amethyst",
     "gold", "galena", "hematite", "fluorite", "calcite",
-    "chalcopyrite", "sulfur", "beryl", "corundum", "topaz"
+    "chalcopyrite", "sulfur", "beryl", "corundum", "topaz",
+    "gypsum", "opal", "magnetite", "cinnabar", "tourmaline"
 ]
 
 # Class-specific optical and morphological profiles
@@ -82,7 +83,12 @@ MINERAL_PROFILES = {
     "sulfur": {"color": (235, 232, 55), "rough": 0.25, "metallic": False},
     "beryl": {"color": (110, 195, 215), "rough": 0.14, "metallic": False},
     "corundum": {"color": (195, 45, 85), "rough": 0.22, "metallic": False},
-    "topaz": {"color": (215, 180, 110), "rough": 0.16, "metallic": False}
+    "topaz": {"color": (215, 180, 110), "rough": 0.16, "metallic": False},
+    "gypsum": {"color": (225, 222, 215), "rough": 0.34, "metallic": False},
+    "opal": {"color": (228, 238, 244), "rough": 0.18, "metallic": False},
+    "magnetite": {"color": (38, 40, 44), "rough": 0.34, "metallic": True},
+    "cinnabar": {"color": (195, 38, 35), "rough": 0.26, "metallic": False},
+    "tourmaline": {"color": (45, 65, 55), "rough": 0.24, "metallic": False}
 }
 
 def create_mineral_image(mineral_name, size=(128, 128), with_background=True):

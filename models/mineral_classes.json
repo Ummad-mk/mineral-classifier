@@ -4,14 +4,19 @@
     "beryl",
     "calcite",
     "chalcopyrite",
+    "cinnabar",
     "corundum",
     "fluorite",
     "galena",
     "gold",
+    "gypsum",
     "hematite",
+    "magnetite",
     "malachite",
+    "opal",
     "pyrite",
     "quartz",
     "sulfur",
-    "topaz"
+    "topaz",
+    "tourmaline"
 ]

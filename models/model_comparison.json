@@ -1,56 +1,56 @@
 [
     {
         "Model": "Logistic Regression",
-        "Accuracy": 1.0,
-        "Precision (Macro)": 1.0,
-        "Recall (Macro)": 1.0,
-        "F1-Score (Macro)": 1.0,
-        "F1-Score (Weighted)": 1.0,
-        "Train Time (s)": 0.094
+        "Accuracy": 0.99,
+        "Precision (Macro)": 0.9904,
+        "Recall (Macro)": 0.99,
+        "F1-Score (Macro)": 0.99,
+        "F1-Score (Weighted)": 0.99,
+        "Train Time (s)": 0.325
     },
     {
         "Model": "Random Forest",
-        "Accuracy": 1.0,
-        "Precision (Macro)": 1.0,
-        "Recall (Macro)": 1.0,
-        "F1-Score (Macro)": 1.0,
-        "F1-Score (Weighted)": 1.0,
-        "Train Time (s)": 2.843
+        "Accuracy": 0.9975,
+        "Precision (Macro)": 0.9976,
+        "Recall (Macro)": 0.9975,
+        "F1-Score (Macro)": 0.9975,
+        "F1-Score (Weighted)": 0.9975,
+        "Train Time (s)": 1.704
     },
     {
         "Model": "Support Vector Machine (SVC)",
-        "Accuracy": 0.9967,
-        "Precision (Macro)": 0.9968,
-        "Recall (Macro)": 0.9967,
-        "F1-Score (Macro)": 0.9967,
-        "F1-Score (Weighted)": 0.9967,
-        "Train Time (s)": 0.849
+        "Accuracy": 0.97,
+        "Precision (Macro)": 0.9708,
+        "Recall (Macro)": 0.97,
+        "F1-Score (Macro)": 0.9697,
+        "F1-Score (Weighted)": 0.9697,
+        "Train Time (s)": 0.393
     },
     {
         "Model": "Gaussian Naive Bayes",
-        "Accuracy": 0.9967,
-        "Precision (Macro)": 0.9968,
-        "Recall (Macro)": 0.9967,
-        "F1-Score (Macro)": 0.9967,
-        "F1-Score (Weighted)": 0.9967,
-        "Train Time (s)": 0.007
-    },
-    {
-        "Model": "K-Nearest Neighbors (KNN)",
-        "Accuracy": 0.9933,
-        "Precision (Macro)": 0.9939,
-        "Recall (Macro)": 0.9933,
-        "F1-Score (Macro)": 0.9933,
-        "F1-Score (Weighted)": 0.9933,
+        "Accuracy": 0.93,
+        "Precision (Macro)": 0.9304,
+        "Recall (Macro)": 0.93,
+        "F1-Score (Macro)": 0.93,
+        "F1-Score (Weighted)": 0.93,
         "Train Time (s)": 0.002
     },
     {
+        "Model": "K-Nearest Neighbors (KNN)",
+        "Accuracy": 0.9525,
+        "Precision (Macro)": 0.954,
+        "Recall (Macro)": 0.9525,
+        "F1-Score (Macro)": 0.9529,
+        "F1-Score (Weighted)": 0.9529,
+        "Train Time (s)": 0.001
+    },
+    {
         "Model": "XGBoost",
-        "Accuracy": 1.0,
-        "Precision (Macro)": 1.0,
-        "Recall (Macro)": 1.0,
-        "F1-Score (Macro)": 1.0,
-        "F1-Score (Weighted)": 1.0,
-        "Train Time (s)": 5.799
+        "Accuracy": 0.9875,
+        "Precision (Macro)": 0.9879,
+        "Recall (Macro)": 0.9875,
+        "F1-Score (Macro)": 0.9875,
+        "F1-Score (Weighted)": 0.9875,
+        "Train Time (s)": 4.205
     }
 ]

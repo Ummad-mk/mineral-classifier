@@ -326,7 +326,7 @@ scaler = StandardScaler()
 X_train_scaled = scaler.fit_transform(X_train)
 X_test_scaled = scaler.transform(X_test)
 
-pca = PCA(n_components=256, random_state=42)
+pca = PCA(n_components=512, random_state=42)
 X_train_pca = pca.fit_transform(X_train_scaled)
 X_test_pca = pca.transform(X_test_scaled)
 print(f"Standardized & reduced to {X_train_pca.shape[1]} PCA components (explained variance: {pca.explained_variance_ratio_.sum():.2%}).")

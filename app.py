@@ -427,9 +427,14 @@ st.markdown('<div class="hero-eyebrow">AIC354 · Unstructured Image Classificati
 st.markdown('<div class="hero-title">Geological Mineral Specimen Classifier</div>', unsafe_allow_html=True)
 st.markdown(
     '<div class="hero-subtitle">'
-    'Automated mineral identification from specimen photography using 103-dimensional optical, '
-    'chromatic-luster, and surface-texture features benchmarked across six machine learning algorithms.'
-    '</div>',
+    + (
+        'Automated mineral specimen identification powered by a fine-tuned ConvNeXt-Base vision backbone '
+        'with 3-view Test-Time Augmentation on the Nech-C/mineralimage5K-98 benchmark.'
+        if use_convnext else
+        'Automated mineral identification from specimen photography using 103-dimensional optical, '
+        'chromatic-luster, and surface-texture features benchmarked across six machine learning algorithms.'
+    )
+    + '</div>',
     unsafe_allow_html=True
 )
 
@@ -448,7 +453,7 @@ st.markdown(
 # Tabs
 tab_id, tab_bench, tab_arch = st.tabs([
     "Specimen Identification",
-    "Model Benchmarks (6 Algorithms)",
+    "Model Performance" if use_convnext else "Model Benchmarks (6 Algorithms)",
     "Architecture & Repository"
 ])
 
@@ -621,55 +626,70 @@ with tab_bench:
         ck1, ck2, ck3, ck4 = st.columns(4)
         ck1.markdown(f'<div class="kpi-card"><div class="kpi-label">Active Backbone</div><div class="kpi-value">{convnext_metrics.get("Model", "ConvNeXt")} ({c_res}px · {c_cls}c)</div></div>', unsafe_allow_html=True)
         ck2.markdown(f'<div class="kpi-card"><div class="kpi-label">Validation Accuracy</div><div class="kpi-value">{c_val * 100:.2f}%</div></div>' if isinstance(c_val, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Validation Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
-        ck3.markdown(f'<div class="kpi-card"><div class="kpi-label">Test Accuracy</div><div class="kpi-value">{c_test * 100:.2f}%</div></div>' if isinstance(c_test, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Test Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
+        ck3.markdown(f'<div class="kpi-card"><div class="kpi-label">Test Accuracy (TTA)</div><div class="kpi-value">{c_test * 100:.2f}%</div></div>' if isinstance(c_test, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Test Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
         ck4.markdown(f'<div class="kpi-card"><div class="kpi-label">Top-3 Accuracy</div><div class="kpi-value">{c_top3 * 100:.2f}%</div></div>' if isinstance(c_top3, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Top-3 Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
-        st.markdown("---")
-
-    st.markdown("#### Six-Algorithm Benchmark Evaluation")
-    st.markdown(
-        "All six classifiers were trained and evaluated on identical 103-dimensional feature vectors "
-        "using a stratified 80/20 train-test split and `StandardScaler` normalization."
-    )
-
-    if comparison_data:
-        df_comp = pd.DataFrame(comparison_data).sort_values(by="F1-Score (Macro)", ascending=False).reset_index(drop=True)
-        top_row = df_comp.iloc[0]
-
-        k1, k2, k3, k4 = st.columns(4)
-        k1.markdown(f'<div class="kpi-card"><div class="kpi-label">Best Classifier</div><div class="kpi-value">{top_row["Model"]}</div></div>', unsafe_allow_html=True)
-        k2.markdown(f'<div class="kpi-card"><div class="kpi-label">Top Accuracy</div><div class="kpi-value">{top_row["Accuracy"]*100:.2f}%</div></div>', unsafe_allow_html=True)
-        k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Top Macro F1</div><div class="kpi-value">{top_row["F1-Score (Macro)"]*100:.2f}%</div></div>', unsafe_allow_html=True)
-        k4.markdown(f'<div class="kpi-card"><div class="kpi-label">Fastest Fit Time</div><div class="kpi-value">{df_comp["Train Time (s)"].min():.3f}s</div></div>', unsafe_allow_html=True)
 
         st.markdown("")
-        st.dataframe(
-            df_comp.style.highlight_max(
-                axis=0,
-                subset=["Accuracy", "Precision (Macro)", "Recall (Macro)", "F1-Score (Macro)", "F1-Score (Weighted)"],
-                color="#DCFCE7"
-            ).highlight_min(axis=0, subset=["Train Time (s)"], color="#E0F2FE"),
-            use_container_width=True,
-            hide_index=True
+        st.markdown(f"**Supported Mineral Classes ({len(classes)})**")
+        st.write(", ".join(c.capitalize() for c in sorted(classes)))
+    elif not use_convnext:
+        st.markdown("#### Six-Algorithm Benchmark Evaluation")
+        st.markdown(
+            "All six classifiers were trained and evaluated on identical 103-dimensional feature vectors "
+            "using a stratified 80/20 train-test split and `StandardScaler` normalization."
         )
 
-        c_left, c_right = st.columns(2, gap="medium")
-        with c_left:
-            st.markdown("**Metric Comparison Across Classifiers**")
-            if os.path.exists("models/model_comparison.png"):
-                st.image("models/model_comparison.png", use_container_width=True)
-        with c_right:
-            st.markdown(f"**Confusion Matrix ({top_row['Model']})**")
-            if os.path.exists("models/confusion_matrix.png"):
-                st.image("models/confusion_matrix.png", use_container_width=True)
-    else:
-        st.warning("No benchmark results found. Run `python train_and_evaluate.py` to generate them.")
+        if comparison_data:
+            df_comp = pd.DataFrame(comparison_data).sort_values(by="F1-Score (Macro)", ascending=False).reset_index(drop=True)
+            top_row = df_comp.iloc[0]
+
+            k1, k2, k3, k4 = st.columns(4)
+            k1.markdown(f'<div class="kpi-card"><div class="kpi-label">Best Classifier</div><div class="kpi-value">{top_row["Model"]}</div></div>', unsafe_allow_html=True)
+            k2.markdown(f'<div class="kpi-card"><div class="kpi-label">Top Accuracy</div><div class="kpi-value">{top_row["Accuracy"]*100:.2f}%</div></div>', unsafe_allow_html=True)
+            k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Top Macro F1</div><div class="kpi-value">{top_row["F1-Score (Macro)"]*100:.2f}%</div></div>', unsafe_allow_html=True)
+            k4.markdown(f'<div class="kpi-card"><div class="kpi-label">Fastest Fit Time</div><div class="kpi-value">{df_comp["Train Time (s)"].min():.3f}s</div></div>', unsafe_allow_html=True)
+
+            st.markdown("")
+            st.dataframe(
+                df_comp.style.highlight_max(
+                    axis=0,
+                    subset=["Accuracy", "Precision (Macro)", "Recall (Macro)", "F1-Score (Macro)", "F1-Score (Weighted)"],
+                    color="#DCFCE7"
+                ).highlight_min(axis=0, subset=["Train Time (s)"], color="#E0F2FE"),
+                use_container_width=True,
+                hide_index=True
+            )
+
+            c_left, c_right = st.columns(2, gap="medium")
+            with c_left:
+                st.markdown("**Metric Comparison Across Classifiers**")
+                if os.path.exists("models/model_comparison.png"):
+                    st.image("models/model_comparison.png", use_container_width=True)
+            with c_right:
+                st.markdown(f"**Confusion Matrix ({top_row['Model']})**")
+                if os.path.exists("models/confusion_matrix.png"):
+                    st.image("models/confusion_matrix.png", use_container_width=True)
+        else:
+            st.warning("No benchmark results found. Run `python train_and_evaluate.py` to generate them.")
 
 
 with tab_arch:
     st.markdown("#### End-to-End Pipeline & Repository")
     a1, a2 = st.columns(2, gap="large")
     with a1:
-        st.markdown(
+        pipeline_html = (
+            f"""
+            <div class="lab-card">
+                <h4 style="margin-top:0;">System Pipeline</h4>
+                <ol style="color:#44403C; line-height:1.7; padding-left:1.2rem;">
+                    <li><strong>Data Ingestion:</strong> Loads <code>Nech-C/mineralimage5K-98</code> via Hugging Face <code>datasets</code> ({len(classes)} mineral classes).</li>
+                    <li><strong>Augmentation &amp; Preprocessing:</strong> Resizes and normalizes specimens to {img_size}×{img_size} with mineral-safe geometric transforms, Mixup/CutMix, and RandomErasing.</li>
+                    <li><strong>Deep Vision Backbone:</strong> Fine-tunes <code>ConvNeXt-Base</code> with differential learning rates, cosine warmup, DropPath, and Model EMA.</li>
+                    <li><strong>Cloud Web App:</strong> Runs 3-view Test-Time Augmentation (TTA) inference via Streamlit.</li>
+                </ol>
+            </div>
+            """
+            if use_convnext else
             """
             <div class="lab-card">
                 <h4 style="margin-top:0;">System Pipeline</h4>
@@ -680,9 +700,9 @@ with tab_arch:
                     <li><strong>Cloud Web App:</strong> Serves the top-ranked serialized model via Streamlit.</li>
                 </ol>
             </div>
-            """,
-            unsafe_allow_html=True
+            """
         )
+        st.markdown(pipeline_html, unsafe_allow_html=True)
     with a2:
         st.markdown(
             f"""

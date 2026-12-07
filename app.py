@@ -250,7 +250,7 @@ def load_convnext_model():
         convnext_classes = json.load(f)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ckpt = torch.load(ckpt_path, map_location=device)
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model_name = ckpt.get("model_name", "convnext_small.fb_in22k_ft_in1k")
     img_size = int(ckpt.get("img_size", 224))
 
@@ -311,7 +311,12 @@ if use_convnext:
     active_model_name = "ConvNeXt-Small"
     val_acc = convnext_bundle.get("val_acc")
     active_acc_str = f"{val_acc * 100:.1f}%" if isinstance(val_acc, (int, float)) else "80%+"
-    all_models, best_model, scaler, label_encoder, comparison_data = {}, None, None, None, []
+    all_models, best_model, scaler, label_encoder = {}, None, None, None
+    comparison_path = os.path.join("models", "model_comparison.json")
+    comparison_data = []
+    if os.path.exists(comparison_path):
+        with open(comparison_path, "r", encoding="utf-8") as f:
+            comparison_data = json.load(f)
     model_metrics_map = {}
     ranked_models = [active_model_name]
 else:

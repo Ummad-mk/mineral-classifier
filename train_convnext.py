@@ -17,11 +17,19 @@ import os
 import time
 from pathlib import Path
 
+from PIL import ImageFile
 import timm
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset, random_split
 from torchvision import datasets, transforms
+
+try:
+    from tqdm.auto import tqdm
+except ImportError:
+    tqdm = None
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -31,9 +39,10 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 class HFImageDataset(Dataset):
     """Wrap a Hugging Face image dataset split for PyTorch DataLoader."""
 
-    def __init__(self, hf_split, label_col="label", transform=None):
+    def __init__(self, hf_split, label_col="label", label_to_idx=None, transform=None):
         self.data = hf_split
         self.label_col = label_col
+        self.label_to_idx = label_to_idx
         self.transform = transform
 
     def __len__(self):
@@ -42,7 +51,8 @@ class HFImageDataset(Dataset):
     def __getitem__(self, idx):
         item = self.data[idx]
         img = item["image"].convert("RGB")
-        label = int(item[self.label_col])
+        raw_label = item[self.label_col]
+        label = self.label_to_idx[raw_label] if self.label_to_idx is not None else int(raw_label)
         if self.transform is not None:
             img = self.transform(img)
         return img, label
@@ -83,7 +93,7 @@ def load_datasets(args, train_tf, val_tf):
 
         train_ds = torch.utils.data.Subset(full_train, train_idx.indices)
         val_ds = torch.utils.data.Subset(full_val, val_idx.indices)
-        return train_ds, val_ds, class_names
+        return train_ds, val_ds, None, class_names
 
     from datasets import load_dataset
 
@@ -97,7 +107,13 @@ def load_datasets(args, train_tf, val_tf):
                 label_col = col
                 break
 
-    class_names = train_split.features[label_col].names
+    feat = train_split.features[label_col]
+    if hasattr(feat, "names"):
+        class_names = list(feat.names)
+        label_to_idx = None
+    else:
+        class_names = sorted({str(x) for x in train_split[label_col]})
+        label_to_idx = {name: i for i, name in enumerate(class_names)}
 
     if "validation" in ds:
         val_split = ds["validation"]
@@ -107,9 +123,16 @@ def load_datasets(args, train_tf, val_tf):
         split = train_split.train_test_split(test_size=args.val_split, stratify_by_column=label_col, seed=42)
         train_split, val_split = split["train"], split["test"]
 
+    test_ds = (
+        HFImageDataset(ds["test"], label_col=label_col, label_to_idx=label_to_idx, transform=val_tf)
+        if "test" in ds and "validation" in ds
+        else None
+    )
+
     return (
-        HFImageDataset(train_split, label_col=label_col, transform=train_tf),
-        HFImageDataset(val_split, label_col=label_col, transform=val_tf),
+        HFImageDataset(train_split, label_col=label_col, label_to_idx=label_to_idx, transform=train_tf),
+        HFImageDataset(val_split, label_col=label_col, label_to_idx=label_to_idx, transform=val_tf),
+        test_ds,
         class_names,
     )
 
@@ -140,27 +163,42 @@ def main():
     parser.add_argument("--lr", type=float, default=1e-4, help="Peak learning rate.")
     parser.add_argument("--val-split", type=float, default=0.15, help="Validation split fraction if no val split exists.")
     parser.add_argument("--img-size", type=int, default=224, help="Input image resolution.")
+    parser.add_argument("--num-workers", type=int, default=min(2, os.cpu_count() or 1), help="DataLoader worker count.")
     parser.add_argument("--output-dir", type=str, default="models", help="Directory to save model artifacts.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    use_cuda = device.type == "cuda"
     print(f"Using device: {device} | Model: {args.model_name}")
 
     train_tf, val_tf = build_transforms(args.img_size)
-    train_ds, val_ds, class_names = load_datasets(args, train_tf, val_tf)
+    train_ds, val_ds, test_ds, class_names = load_datasets(args, train_tf, val_tf)
     num_classes = len(class_names)
     print(f"Loaded {len(train_ds)} train / {len(val_ds)} val images across {num_classes} classes.")
 
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=4, pin_memory=True)
-    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=4, pin_memory=True)
+    loader_kwargs = {
+        "batch_size": args.batch_size,
+        "num_workers": args.num_workers,
+        "pin_memory": use_cuda,
+        "persistent_workers": args.num_workers > 0,
+    }
+    train_loader = DataLoader(train_ds, shuffle=True, **loader_kwargs)
+    val_loader = DataLoader(val_ds, shuffle=False, **loader_kwargs)
+    test_loader = DataLoader(test_ds, shuffle=False, **loader_kwargs) if test_ds is not None else None
 
     model = timm.create_model(args.model_name, pretrained=True, num_classes=num_classes).to(device)
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
-    scaler = torch.cuda.amp.GradScaler(enabled=(device.type == "cuda"))
+    if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler"):
+        scaler = torch.amp.GradScaler("cuda", enabled=use_cuda)
+    else:
+        scaler = torch.cuda.amp.GradScaler(enabled=use_cuda)
 
     os.makedirs(args.output_dir, exist_ok=True)
+    with open(Path(args.output_dir) / "convnext_classes.json", "w", encoding="utf-8") as f:
+        json.dump(class_names, f, indent=2)
+
     ckpt_path = Path(args.output_dir) / "convnext_small_98class.pth"
     best_acc = 0.0
     start_time = time.time()
@@ -168,11 +206,16 @@ def main():
     for epoch in range(1, args.epochs + 1):
         model.train()
         running_loss = 0.0
-        for images, labels in train_loader:
-            images = images.to(device, non_blocking=True)
-            labels = labels.to(device, non_blocking=True)
+        iterator = tqdm(train_loader, desc=f"Epoch {epoch:02d}/{args.epochs}", leave=False) if tqdm else train_loader
+        for images, labels in iterator:
+            images = images.to(device, non_blocking=use_cuda)
+            labels = labels.to(device, non_blocking=use_cuda)
             optimizer.zero_grad(set_to_none=True)
-            with torch.cuda.amp.autocast(enabled=(device.type == "cuda")):
+            if hasattr(torch, "amp") and hasattr(torch.amp, "autocast"):
+                ctx = torch.amp.autocast("cuda", enabled=use_cuda)
+            else:
+                ctx = torch.cuda.amp.autocast(enabled=use_cuda)
+            with ctx:
                 logits = model(images)
                 loss = criterion(logits, labels)
             scaler.scale(loss).backward()
@@ -186,27 +229,33 @@ def main():
         print(f"Epoch {epoch:02d}/{args.epochs} | Train Loss: {train_loss:.4f} | Val Acc: {val_acc * 100:.2f}%")
 
         if val_acc > best_acc:
-            best_acc = val_acc
+            best_acc = float(val_acc)
             torch.save({
-                "model_name": args.model_name,
-                "num_classes": num_classes,
-                "img_size": args.img_size,
+                "model_name": str(args.model_name),
+                "num_classes": int(num_classes),
+                "img_size": int(args.img_size),
                 "state_dict": model.state_dict(),
-                "val_acc": best_acc,
+                "val_acc": float(best_acc),
             }, ckpt_path)
 
     elapsed = time.time() - start_time
-    with open(Path(args.output_dir) / "convnext_classes.json", "w", encoding="utf-8") as f:
-        json.dump(class_names, f, indent=2)
+    metrics = {
+        "Model": "ConvNeXt-Small",
+        "Backbone": args.model_name,
+        "Num Classes": num_classes,
+        "Accuracy": round(best_acc, 4),
+        "Train Time (s)": round(elapsed, 2),
+    }
+
+    if test_loader is not None and ckpt_path.exists():
+        best_ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
+        model.load_state_dict(best_ckpt["state_dict"])
+        test_acc = evaluate(model, test_loader, device)
+        metrics["Test Accuracy"] = round(float(test_acc), 4)
+        print(f"Test Accuracy (best checkpoint): {test_acc * 100:.2f}%")
 
     with open(Path(args.output_dir) / "convnext_metrics.json", "w", encoding="utf-8") as f:
-        json.dump({
-            "Model": "ConvNeXt-Small",
-            "Backbone": args.model_name,
-            "Num Classes": num_classes,
-            "Accuracy": round(best_acc, 4),
-            "Train Time (s)": round(elapsed, 2),
-        }, f, indent=2)
+        json.dump(metrics, f, indent=2)
 
     print(f"Done! Best Val Accuracy: {best_acc * 100:.2f}% | Saved to {ckpt_path}")
 

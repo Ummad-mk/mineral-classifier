@@ -1,0 +1,8 @@
+{
+  "Model": "ConvNeXt-Small",
+  "Backbone": "convnext_small.fb_in22k_ft_in1k",
+  "Num Classes": 98,
+  "Accuracy": 0.7377,
+  "Train Time (s)": 3141.45,
+  "Test Accuracy": 0.753
+}

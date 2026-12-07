@@ -31,8 +31,9 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 class HFImageDataset(Dataset):
     """Wrap a Hugging Face image dataset split for PyTorch DataLoader."""
 
-    def __init__(self, hf_split, transform=None):
+    def __init__(self, hf_split, label_col="label", transform=None):
         self.data = hf_split
+        self.label_col = label_col
         self.transform = transform
 
     def __len__(self):
@@ -41,7 +42,7 @@ class HFImageDataset(Dataset):
     def __getitem__(self, idx):
         item = self.data[idx]
         img = item["image"].convert("RGB")
-        label = int(item["label"])
+        label = int(item[self.label_col])
         if self.transform is not None:
             img = self.transform(img)
         return img, label
@@ -88,17 +89,29 @@ def load_datasets(args, train_tf, val_tf):
 
     ds = load_dataset(args.hf_dataset)
     train_split = ds["train"]
-    class_names = train_split.features["label"].names
+
+    label_col = "label" if "label" in train_split.features else "name"
+    if label_col not in train_split.features:
+        for col, feat in train_split.features.items():
+            if hasattr(feat, "names"):
+                label_col = col
+                break
+
+    class_names = train_split.features[label_col].names
 
     if "validation" in ds:
         val_split = ds["validation"]
     elif "test" in ds:
         val_split = ds["test"]
     else:
-        split = train_split.train_test_split(test_size=args.val_split, stratify_by_column="label", seed=42)
+        split = train_split.train_test_split(test_size=args.val_split, stratify_by_column=label_col, seed=42)
         train_split, val_split = split["train"], split["test"]
 
-    return HFImageDataset(train_split, train_tf), HFImageDataset(val_split, val_tf), class_names
+    return (
+        HFImageDataset(train_split, label_col=label_col, transform=train_tf),
+        HFImageDataset(val_split, label_col=label_col, transform=val_tf),
+        class_names,
+    )
 
 
 def evaluate(model, loader, device):
@@ -120,7 +133,7 @@ def evaluate(model, loader, device):
 def main():
     parser = argparse.ArgumentParser(description="Train ConvNeXt-Small for 98-class mineral classification.")
     parser.add_argument("--data-dir", type=str, default=None, help="Path to ImageFolder dataset directory.")
-    parser.add_argument("--hf-dataset", type=str, default="Ummad-mk/mineral-dataset", help="Hugging Face dataset ID.")
+    parser.add_argument("--hf-dataset", type=str, default="Nech-C/mineralimage5K-98", help="Hugging Face dataset ID.")
     parser.add_argument("--model-name", type=str, default="convnext_small.fb_in22k_ft_in1k", help="timm model name.")
     parser.add_argument("--epochs", type=int, default=20, help="Number of training epochs.")
     parser.add_argument("--batch-size", type=int, default=32, help="Batch size.")

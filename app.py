@@ -165,7 +165,7 @@ st.markdown("""
     /* Property Grid */
     .prop-grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 10px;
         margin-bottom: 14px;
     }
@@ -567,10 +567,6 @@ with tab_id:
             st.markdown(
                 f"""
                 <div class="prop-grid">
-                    <div class="prop-box">
-                        <div class="prop-label">Mohs Hardness</div>
-                        <div class="prop-val">{geo['hardness']}</div>
-                    </div>
                     <div class="prop-box">
                         <div class="prop-label">Crystal System</div>
                         <div class="prop-val">{geo['crystal_system']}</div>

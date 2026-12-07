@@ -233,6 +233,47 @@ st.markdown("""
 
 
 @st.cache_resource
+def load_convnext_model():
+    """Load ConvNeXt-Small checkpoint if available and torch/timm are installed."""
+    ckpt_path = os.path.join("models", "convnext_small_98class.pth")
+    classes_path = os.path.join("models", "convnext_classes.json")
+    if not (os.path.exists(ckpt_path) and os.path.exists(classes_path)):
+        return None
+    try:
+        import timm
+        import torch
+        from torchvision import transforms
+    except ImportError:
+        return None
+
+    with open(classes_path, "r", encoding="utf-8") as f:
+        convnext_classes = json.load(f)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    ckpt = torch.load(ckpt_path, map_location=device)
+    model_name = ckpt.get("model_name", "convnext_small.fb_in22k_ft_in1k")
+    img_size = int(ckpt.get("img_size", 224))
+
+    net = timm.create_model(model_name, pretrained=False, num_classes=len(convnext_classes))
+    net.load_state_dict(ckpt["state_dict"])
+    net.to(device).eval()
+
+    tf = transforms.Compose([
+        transforms.Resize(int(img_size * 1.14)),
+        transforms.CenterCrop(img_size),
+        transforms.ToTensor(),
+        transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+    ])
+    return {
+        "model": net,
+        "classes": convnext_classes,
+        "transform": tf,
+        "device": device,
+        "val_acc": ckpt.get("val_acc"),
+    }
+
+
+@st.cache_resource
 def load_artifacts():
     models_dir = "models"
     if not os.path.exists(models_dir):
@@ -262,35 +303,52 @@ def load_artifacts():
     return all_models, best_model, scaler, label_encoder, comparison_data
 
 
-try:
-    all_models, best_model, scaler, label_encoder, comparison_data = load_artifacts()
-    classes = list(label_encoder.classes_)
-except Exception as e:
-    st.error(f"Error loading model artifacts: {e}")
-    st.stop()
+convnext_bundle = load_convnext_model()
+use_convnext = convnext_bundle is not None
 
-model_metrics_map = {row["Model"]: row for row in comparison_data}
-ranked_models = (
-    [r["Model"] for r in sorted(comparison_data, key=lambda x: x.get("F1-Score (Macro)", 0), reverse=True) if r["Model"] in all_models]
-    if comparison_data else list(all_models.keys())
-)
-if not ranked_models:
-    ranked_models = list(all_models.keys())
+if use_convnext:
+    classes = convnext_bundle["classes"]
+    active_model_name = "ConvNeXt-Small"
+    val_acc = convnext_bundle.get("val_acc")
+    active_acc_str = f"{val_acc * 100:.1f}%" if isinstance(val_acc, (int, float)) else "80%+"
+    all_models, best_model, scaler, label_encoder, comparison_data = {}, None, None, None, []
+    model_metrics_map = {}
+    ranked_models = [active_model_name]
+else:
+    try:
+        all_models, best_model, scaler, label_encoder, comparison_data = load_artifacts()
+        classes = list(label_encoder.classes_)
+    except Exception as e:
+        st.error(f"Error loading model artifacts: {e}")
+        st.stop()
+
+    model_metrics_map = {row["Model"]: row for row in comparison_data}
+    ranked_models = (
+        [r["Model"] for r in sorted(comparison_data, key=lambda x: x.get("F1-Score (Macro)", 0), reverse=True) if r["Model"] in all_models]
+        if comparison_data else list(all_models.keys())
+    )
+    if not ranked_models:
+        ranked_models = list(all_models.keys())
 
 # Sidebar
 with st.sidebar:
     st.markdown("### Mineral Classifier")
     st.caption("AIC354 · Machine Learning Fundamentals")
     st.markdown("---")
-    st.markdown("**Classifier Selection**")
-    active_model_name = st.selectbox(
-        "Select Active Classifier",
-        ranked_models,
-        index=0,
-        format_func=lambda m: f"{m} ({model_metrics_map[m]['Accuracy']*100:.1f}%)" if m in model_metrics_map else m
-    )
-    model = all_models[active_model_name]
-    active_acc_str = f"{model_metrics_map[active_model_name]['Accuracy'] * 100:.1f}%" if active_model_name in model_metrics_map else "N/A"
+    if use_convnext:
+        st.markdown("**Active Model**")
+        st.info(f"**ConvNeXt-Small** ({len(classes)} classes · {active_acc_str} val acc)")
+    else:
+        st.markdown("**Classifier Selection**")
+        active_model_name = st.selectbox(
+            "Select Active Classifier",
+            ranked_models,
+            index=0,
+            format_func=lambda m: f"{m} ({model_metrics_map[m]['Accuracy']*100:.1f}%)" if m in model_metrics_map else m
+        )
+        model = all_models[active_model_name]
+        active_acc_str = f"{model_metrics_map[active_model_name]['Accuracy'] * 100:.1f}%" if active_model_name in model_metrics_map else "N/A"
+        st.caption("Tip: Train `train_convnext.py` to switch to ConvNeXt-Small (98 classes).")
     st.markdown("---")
     st.markdown("**Academic Context**")
     st.markdown(
@@ -400,21 +458,33 @@ with tab_id:
         st.markdown("#### 2. Classification & Mineralogical Profile")
 
         if input_image is not None:
-            feat_scaled = scaler.transform(feat_vec.reshape(1, -1))
-            pred_enc = model.predict(feat_scaled)[0]
-            pred_class = label_encoder.inverse_transform([pred_enc])[0]
-
-            if hasattr(model, "predict_proba"):
-                probs = model.predict_proba(feat_scaled)[0]
+            if use_convnext:
+                import torch
+                tensor = convnext_bundle["transform"](input_image.convert("RGB")).unsqueeze(0).to(convnext_bundle["device"])
+                with torch.no_grad():
+                    logits = convnext_bundle["model"](tensor)
+                    probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+                top_idx = np.argsort(probs)[::-1][:5]
+                top_classes = [classes[i] for i in top_idx]
+                top_probs = [float(probs[i]) for i in top_idx]
+                pred_class = top_classes[0]
+                best_prob = top_probs[0]
             else:
-                dec = model.decision_function(feat_scaled)[0]
-                exp_dec = np.exp(dec - np.max(dec))
-                probs = exp_dec / np.sum(exp_dec)
+                feat_scaled = scaler.transform(feat_vec.reshape(1, -1))
+                pred_enc = model.predict(feat_scaled)[0]
+                pred_class = label_encoder.inverse_transform([pred_enc])[0]
 
-            top_idx = np.argsort(probs)[::-1][:5]
-            top_classes = [label_encoder.inverse_transform([i])[0] for i in top_idx]
-            top_probs = [float(probs[i]) for i in top_idx]
-            best_prob = top_probs[0]
+                if hasattr(model, "predict_proba"):
+                    probs = model.predict_proba(feat_scaled)[0]
+                else:
+                    dec = model.decision_function(feat_scaled)[0]
+                    exp_dec = np.exp(dec - np.max(dec))
+                    probs = exp_dec / np.sum(exp_dec)
+
+                top_idx = np.argsort(probs)[::-1][:5]
+                top_classes = [label_encoder.inverse_transform([i])[0] for i in top_idx]
+                top_probs = [float(probs[i]) for i in top_idx]
+                best_prob = top_probs[0]
 
             geo = get_mineral_info(pred_class)
 

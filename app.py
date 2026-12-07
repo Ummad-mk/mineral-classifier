@@ -234,43 +234,83 @@ st.markdown("""
 
 @st.cache_resource
 def load_convnext_model():
-    """Load ConvNeXt-Small checkpoint if available and torch/timm are installed."""
+    """Load ConvNeXt checkpoint (FP32 or FP16) with TTA transforms and load diagnostics."""
     ckpt_path = os.path.join("models", "convnext_small_98class.pth")
     classes_path = os.path.join("models", "convnext_classes.json")
-    if not (os.path.exists(ckpt_path) and os.path.exists(classes_path)):
-        return None
+    metrics_path = os.path.join("models", "convnext_metrics.json")
+
+    if not os.path.exists(ckpt_path):
+        return None, f"Missing checkpoint: `{ckpt_path}`."
+    if not os.path.exists(classes_path):
+        return None, f"Missing class list: `{classes_path}`."
+    if os.path.getsize(ckpt_path) < 100_000:
+        return None, "Checkpoint is a Git LFS pointer (not downloaded). Host .pth externally or enable Git LFS on deploy."
+
     try:
         import timm
         import torch
         from torchvision import transforms
-    except ImportError:
-        return None
+    except ImportError as exc:
+        return None, f"Missing deep-learning dependency: {exc}"
 
-    with open(classes_path, "r", encoding="utf-8") as f:
-        convnext_classes = json.load(f)
+    try:
+        with open(classes_path, "r", encoding="utf-8") as f:
+            convnext_classes = json.load(f)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
-    model_name = ckpt.get("model_name", "convnext_small.fb_in22k_ft_in1k")
-    img_size = int(ckpt.get("img_size", 224))
+        metrics = {}
+        if os.path.exists(metrics_path):
+            with open(metrics_path, "r", encoding="utf-8") as f:
+                metrics = json.load(f)
 
-    net = timm.create_model(model_name, pretrained=False, num_classes=len(convnext_classes))
-    net.load_state_dict(ckpt["state_dict"])
-    net.to(device).eval()
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
+        model_name = ckpt.get("model_name", "convnext_small.fb_in22k_ft_in1k")
+        img_size = int(ckpt.get("img_size", 224))
 
-    tf = transforms.Compose([
-        transforms.Resize(int(img_size * 1.14)),
-        transforms.CenterCrop(img_size),
-        transforms.ToTensor(),
-        transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
-    ])
-    return {
-        "model": net,
-        "classes": convnext_classes,
-        "transform": tf,
-        "device": device,
-        "val_acc": ckpt.get("val_acc"),
-    }
+        net = timm.create_model(model_name, pretrained=False, num_classes=len(convnext_classes))
+        sd = {
+            k: (v.float() if torch.is_tensor(v) and v.is_floating_point() else v)
+            for k, v in ckpt["state_dict"].items()
+        }
+        net.load_state_dict(sd)
+        net.to(device).eval()
+
+        norm = transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
+        tf_center = transforms.Compose([
+            transforms.Resize(int(img_size * 1.14)),
+            transforms.CenterCrop(img_size),
+            transforms.ToTensor(),
+            norm,
+        ])
+        tf_flip = transforms.Compose([
+            transforms.Resize(int(img_size * 1.14)),
+            transforms.CenterCrop(img_size),
+            transforms.RandomHorizontalFlip(p=1.0),
+            transforms.ToTensor(),
+            norm,
+        ])
+        tf_zoom = transforms.Compose([
+            transforms.Resize(int(img_size * 1.25)),
+            transforms.CenterCrop(img_size),
+            transforms.ToTensor(),
+            norm,
+        ])
+
+        display_name = metrics.get("Model") or ("ConvNeXt-Base" if "base" in model_name else "ConvNeXt-Small")
+        return {
+            "model": net,
+            "classes": convnext_classes,
+            "transform": tf_center,
+            "tta_transforms": [tf_center, tf_flip, tf_zoom],
+            "device": device,
+            "val_acc": ckpt.get("val_acc"),
+            "test_acc": metrics.get("Test Accuracy (TTA)") or metrics.get("Test Accuracy"),
+            "img_size": img_size,
+            "model_display_name": display_name,
+            "metrics": metrics,
+        }, None
+    except Exception as exc:
+        return None, f"Failed to load ConvNeXt checkpoint: {exc}"
 
 
 @st.cache_resource
@@ -303,14 +343,16 @@ def load_artifacts():
     return all_models, best_model, scaler, label_encoder, comparison_data
 
 
-convnext_bundle = load_convnext_model()
+convnext_bundle, convnext_error = load_convnext_model()
 use_convnext = convnext_bundle is not None
 
 if use_convnext:
     classes = convnext_bundle["classes"]
-    active_model_name = "ConvNeXt-Small"
-    val_acc = convnext_bundle.get("val_acc")
-    active_acc_str = f"{val_acc * 100:.1f}%" if isinstance(val_acc, (int, float)) else "80%+"
+    active_model_name = convnext_bundle["model_display_name"]
+    img_size = convnext_bundle["img_size"]
+    convnext_metrics = convnext_bundle.get("metrics", {})
+    display_acc = convnext_bundle.get("test_acc") or convnext_bundle.get("val_acc")
+    active_acc_str = f"{display_acc * 100:.1f}%" if isinstance(display_acc, (int, float)) else "80%+"
     all_models, best_model, scaler, label_encoder = {}, None, None, None
     comparison_path = os.path.join("models", "model_comparison.json")
     comparison_data = []
@@ -320,6 +362,8 @@ if use_convnext:
     model_metrics_map = {}
     ranked_models = [active_model_name]
 else:
+    convnext_metrics = {}
+    img_size = 128
     try:
         all_models, best_model, scaler, label_encoder, comparison_data = load_artifacts()
         classes = list(label_encoder.classes_)
@@ -342,7 +386,7 @@ with st.sidebar:
     st.markdown("---")
     if use_convnext:
         st.markdown("**Active Model**")
-        st.info(f"**ConvNeXt-Small** ({len(classes)} classes · {active_acc_str} val acc)")
+        st.info(f"**{active_model_name}** ({len(classes)} classes · {img_size}px · {active_acc_str} acc)")
     else:
         st.markdown("**Classifier Selection**")
         active_model_name = st.selectbox(
@@ -353,7 +397,9 @@ with st.sidebar:
         )
         model = all_models[active_model_name]
         active_acc_str = f"{model_metrics_map[active_model_name]['Accuracy'] * 100:.1f}%" if active_model_name in model_metrics_map else "N/A"
-        st.caption("Tip: Train `train_convnext.py` to switch to ConvNeXt-Small (98 classes).")
+        if convnext_error:
+            st.warning(f"ConvNeXt unavailable: {convnext_error}")
+        st.caption("Tip: Train `train_convnext.py` to switch to ConvNeXt.")
     st.markdown("---")
     st.markdown("**Academic Context**")
     st.markdown(
@@ -465,10 +511,11 @@ with tab_id:
         if input_image is not None:
             if use_convnext:
                 import torch
-                tensor = convnext_bundle["transform"](input_image.convert("RGB")).unsqueeze(0).to(convnext_bundle["device"])
+                rgb_img = input_image.convert("RGB")
+                tta_batch = torch.stack([tf(rgb_img) for tf in convnext_bundle["tta_transforms"]]).to(convnext_bundle["device"])
                 with torch.no_grad():
-                    logits = convnext_bundle["model"](tensor)
-                    probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+                    logits = convnext_bundle["model"](tta_batch)
+                    probs = torch.softmax(logits, dim=1).mean(dim=0).cpu().numpy()
                 top_idx = np.argsort(probs)[::-1][:5]
                 top_classes = [classes[i] for i in top_idx]
                 top_probs = [float(probs[i]) for i in top_idx]
@@ -564,6 +611,20 @@ with tab_id:
 
 
 with tab_bench:
+    if convnext_metrics:
+        st.markdown(f"#### Active Deep Learning Model ({convnext_metrics.get('Model', 'ConvNeXt')})")
+        c_val = convnext_metrics.get("Accuracy")
+        c_test = convnext_metrics.get("Test Accuracy (TTA)") or convnext_metrics.get("Test Accuracy")
+        c_top3 = convnext_metrics.get("Test Top-3 Accuracy (TTA)") or convnext_metrics.get("Test Top-3 Accuracy") or convnext_metrics.get("Val Top-3 Accuracy")
+        c_res = convnext_metrics.get("Img Size", 224)
+        c_cls = convnext_metrics.get("Num Classes", len(classes))
+        ck1, ck2, ck3, ck4 = st.columns(4)
+        ck1.markdown(f'<div class="kpi-card"><div class="kpi-label">Active Backbone</div><div class="kpi-value">{convnext_metrics.get("Model", "ConvNeXt")} ({c_res}px · {c_cls}c)</div></div>', unsafe_allow_html=True)
+        ck2.markdown(f'<div class="kpi-card"><div class="kpi-label">Validation Accuracy</div><div class="kpi-value">{c_val * 100:.2f}%</div></div>' if isinstance(c_val, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Validation Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
+        ck3.markdown(f'<div class="kpi-card"><div class="kpi-label">Test Accuracy</div><div class="kpi-value">{c_test * 100:.2f}%</div></div>' if isinstance(c_test, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Test Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
+        ck4.markdown(f'<div class="kpi-card"><div class="kpi-label">Top-3 Accuracy</div><div class="kpi-value">{c_top3 * 100:.2f}%</div></div>' if isinstance(c_top3, (int, float)) else '<div class="kpi-card"><div class="kpi-label">Top-3 Accuracy</div><div class="kpi-value">N/A</div></div>', unsafe_allow_html=True)
+        st.markdown("---")
+
     st.markdown("#### Six-Algorithm Benchmark Evaluation")
     st.markdown(
         "All six classifiers were trained and evaluated on identical 103-dimensional feature vectors "

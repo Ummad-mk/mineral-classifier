@@ -223,7 +223,8 @@ def build_optimizer(model, lr: float, weight_decay: float, backbone_lr_mult: flo
 
 def save_checkpoint(model, ckpt_path: Path, model_name: str, num_classes: int, img_size: int, val_acc: float, fp16: bool = True):
     """Save checkpoint (optionally in FP16 to halve file size with zero accuracy loss)."""
-    raw_sd = model.state_dict()
+    raw_model = model.module if isinstance(model, nn.DataParallel) else model
+    raw_sd = raw_model.state_dict()
     if fp16:
         state_dict = {
             k: (v.detach().cpu().half() if v.is_floating_point() else v.detach().cpu())
@@ -258,6 +259,7 @@ def main():
     parser.add_argument("--no-mixup", action="store_true", help="Disable Mixup/CutMix.")
     parser.add_argument("--no-ema", action="store_true", help="Disable Model EMA.")
     parser.add_argument("--no-fp16-save", action="store_true", help="Save FP32 weights instead of FP16.")
+    parser.add_argument("--no-multi-gpu", action="store_true", help="Disable nn.DataParallel across multiple GPUs.")
     parser.add_argument("--val-split", type=float, default=0.15, help="Validation split fraction if no val split exists.")
     parser.add_argument("--img-size", type=int, default=384, help="Input image resolution.")
     parser.add_argument("--num-workers", type=int, default=min(2, os.cpu_count() or 1), help="DataLoader worker count.")
@@ -266,7 +268,14 @@ def main():
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_cuda = device.type == "cuda"
-    print(f"Using device: {device} | Model: {args.model_name} | ImgSize: {args.img_size} | Effective BS: {args.batch_size * args.grad_accum}")
+    num_gpus = torch.cuda.device_count() if use_cuda else 0
+    use_multi_gpu = num_gpus > 1 and not args.no_multi_gpu
+    gpu_names = ", ".join(torch.cuda.get_device_name(i) for i in range(num_gpus)) if num_gpus > 0 else "CPU"
+    print(
+        f"Using device: {device} ({num_gpus} GPU(s): {gpu_names}) | "
+        f"Multi-GPU: {use_multi_gpu} | Model: {args.model_name} | ImgSize: {args.img_size} | "
+        f"Effective BS: {args.batch_size * args.grad_accum}"
+    )
 
     train_tf, val_tf = build_transforms(args.img_size)
     train_ds, val_ds, test_ds, class_names = load_datasets(args, train_tf, val_tf)
@@ -284,14 +293,14 @@ def main():
     val_loader = DataLoader(val_ds, shuffle=False, **loader_kwargs)
     test_loader = DataLoader(test_ds, shuffle=False, **loader_kwargs) if test_ds is not None else None
 
-    model = timm.create_model(
+    base_model = timm.create_model(
         args.model_name,
         pretrained=True,
         num_classes=num_classes,
         drop_path_rate=args.drop_path,
     ).to(device)
 
-    model_ema = ModelEmaV2(model, decay=0.999, device=device) if not args.no_ema else None
+    model_ema = ModelEmaV2(base_model, decay=0.999, device=device) if not args.no_ema else None
 
     mixup_fn = None
     if use_mixup:
@@ -308,7 +317,8 @@ def main():
     else:
         criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
 
-    optimizer = build_optimizer(model, lr=args.lr, weight_decay=2e-2, backbone_lr_mult=args.backbone_lr_mult)
+    optimizer = build_optimizer(base_model, lr=args.lr, weight_decay=2e-2, backbone_lr_mult=args.backbone_lr_mult)
+    model = nn.DataParallel(base_model) if use_multi_gpu else base_model
 
     def lr_lambda(epoch_idx):
         if epoch_idx < args.warmup_epochs:
@@ -358,12 +368,12 @@ def main():
 
             if step % args.grad_accum == 0 or step == len(train_loader):
                 scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                torch.nn.utils.clip_grad_norm_(base_model.parameters(), max_norm=1.0)
                 scaler.step(optimizer)
                 scaler.update()
                 optimizer.zero_grad(set_to_none=True)
                 if model_ema is not None:
-                    model_ema.update(model)
+                    model_ema.update(base_model)
 
             bs = images.size(0)
             running_loss += (loss.item() * args.grad_accum) * bs
@@ -373,13 +383,14 @@ def main():
         train_loss = running_loss / max(seen, 1)
 
         val_acc, val_top3 = evaluate(model, val_loader, device, use_tta=False)
-        best_candidate_model = model
+        best_candidate_model = base_model
         best_candidate_acc = val_acc
         best_candidate_top3 = val_top3
         ema_str = ""
 
         if model_ema is not None:
-            ema_acc, ema_top3 = evaluate(model_ema.module, val_loader, device, use_tta=False)
+            ema_eval_model = nn.DataParallel(model_ema.module) if use_multi_gpu else model_ema.module
+            ema_acc, ema_top3 = evaluate(ema_eval_model, val_loader, device, use_tta=False)
             ema_str = f" | EMA Val: {ema_acc * 100:.2f}%"
             if ema_acc > best_candidate_acc:
                 best_candidate_model = model_ema.module
@@ -419,7 +430,7 @@ def main():
     if test_loader is not None and ckpt_path.exists():
         best_ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
         sd = {k: (v.float() if torch.is_tensor(v) and v.is_floating_point() else v) for k, v in best_ckpt["state_dict"].items()}
-        model.load_state_dict(sd)
+        base_model.load_state_dict(sd)
         test_acc, test_top3 = evaluate(model, test_loader, device, use_tta=False)
         test_tta_acc, test_tta_top3 = evaluate(model, test_loader, device, use_tta=True)
         metrics["Test Accuracy"] = round(float(test_acc), 4)
